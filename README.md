@@ -7,6 +7,8 @@ and speed on your Garmin. TrainerBridge connects to the trainer once and re-publ
 new device that **several apps and bike computers can pair with at once**. Apps keep full control
 (ERG, simulation grade), and Garmin gets power, speed and distance without GPS or extra sensors.
 
+<p align="center"><img src="docs/how-it-works.svg" alt="The trainer connects once to TrainerBridge on an ESP32, which re-publishes it to Zwift for control and to a Garmin for power, speed and distance" width="100%"></p>
+
 ```bash
 make deps upload   # pinned ESP32 core + NimBLE, then build and flash
 ```
