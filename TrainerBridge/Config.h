@@ -94,6 +94,20 @@ static constexpr unsigned long CP_TIMEOUT_MS = 1500;
 // Automatic retry attempts for ERG / simulation / resistance commands before failing the client
 static constexpr uint8_t CP_MAX_RETRIES = 2;
 
+// A Control Point write whose ATT response never arrives blocks every later write
+// (one outstanding request per link). Past this, the trainer link is rebuilt.
+static constexpr unsigned long CP_WRITE_STUCK_MS = 5000;
+
+// The trainer sends Indoor Bike Data at ~4 Hz even when idle. Silence this long means the
+// link is broken: drop and reconnect it (the last target is restored on reconnect).
+static constexpr unsigned long TRAINER_SILENCE_RECONNECT_MS = 5000;
+
+// If a forced trainer disconnect has not completed after this long, restart the ESP32.
+static constexpr unsigned long TRAINER_RECONNECT_STUCK_MS = 10000;
+
+// Delay before scanning again after the trainer disconnects.
+static constexpr unsigned long RECONNECT_SCAN_DELAY_MS = 500;
+
 // Sensor Location exposed via Cycling Power Service (0x2A5D)
 // 0x00 = Other, 0x0B = Rear Wheel (avoids pedal calibration prompts on Garmin)
 static constexpr uint8_t CPS_SENSOR_LOCATION = 0x00;

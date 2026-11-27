@@ -19,6 +19,16 @@ All notable changes to this project are documented here. The format follows
   response.
 
 ### Fixed
+- A trainer that stops streaming while the link still looks up is reconnected after 5 s;
+  if the disconnect never completes, the ESP32 restarts. Riders no longer stay at 0 W.
+- The last accepted target power / simulation / resistance is replayed after a trainer
+  reconnect, so ERG continues at the right target.
+- Control Point writes are asynchronous: `loop()` no longer blocks up to 30 s on an
+  unanswered write; a write unanswered for 5 s rebuilds the trainer link.
+- ERG ownership goes to the client that most recently set a target power, so a second
+  client (Garmin) can no longer lock the workout app out.
+- NimBLE buffer pool raised from 12 to 32 blocks (`make compile`).
+- Rare events are always logged with a timestamp; `make log` records a ride to `logs/`.
 - Request Control is actually sent to the trainer on connection (it was skipped).
 - Trainer responses must match the pending command's opcode.
 - A trainer response arriving before the write returned was dropped, and the command then

@@ -59,6 +59,10 @@
   #define LOGF(...)
 #endif
 
+// Always-on event log for rare, important events (connections, failures, watchdogs).
+// Timestamped so a ride log can be matched against what the rider saw.
+#define EVT(fmt, ...) Serial.printf("[%lu] " fmt "\n", (unsigned long)millis(), ##__VA_ARGS__)
+
 // =====================================================
 // CONTROL POINT TRANSACTION STATE MACHINE
 // =====================================================
@@ -166,6 +170,24 @@ static unsigned long pendingCpSince = 0;
 static uint16_t ergOwnerHandle = CommandQueue::NO_CONN_HANDLE;
 static int16_t activeTargetPower = 0;
 
+// Asynchronous write to the real Control Point (never blocks loop()).
+// cpWriteSeq identifies the write in flight; callbacks of older writes are ignored.
+static volatile bool cpWriteInFlight = false;
+static volatile bool cpWriteFailed = false;
+static uint32_t cpWriteSeq = 0;
+static unsigned long cpWriteSince = 0;
+
+// Last control command the trainer accepted (target power, simulation or resistance).
+// Replayed after a trainer reconnect so the workout continues where it was.
+static bool hasLastControl = false;
+static QueuedCommand lastControl = {};
+
+// Trainer link health: Indoor Bike Data arrives at ~4 Hz even when idle, so silence
+// means the link is broken even if the BLE connection still looks up.
+static volatile unsigned long lastTrainerPacketAt = 0;
+static bool silenceDisconnectRequested = false;
+static unsigned long silenceDisconnectAt = 0;
+
 // Packet counters and diagnostics
 static uint32_t packetsFromTrainer = 0;
 static uint32_t packetsToGarmin = 0;
@@ -180,6 +202,8 @@ static unsigned long lastDebugAt = 0;
 // Non-blocking serial buffer
 static char serialRxBuf[64];
 static size_t serialRxLen = 0;
+
+static void processQueuedCommands();
 
 // =====================================================
 // UTILITY FUNCTIONS
@@ -258,7 +282,7 @@ static void startProxyAdvertising()
       if (adv->start())
       {
         proxyAdvertisingStartedOnce = true;
-        Serial.println("[ADV] Advertising proxy avviato");
+        EVT("[ADV] Advertising proxy avviato (clients=%d)", proxyServer ? proxyServer->getConnectedCount() : 0);
       }
     }
   }
@@ -473,9 +497,42 @@ static void sendVirtualControlPointResponse(uint8_t requestedOpcode, uint8_t res
 // WRITE TO REAL CONTROL POINT
 // =====================================================
 
+static int realControlPointWriteCallback(
+  uint16_t connHandle,
+  const struct ble_gatt_error *error,
+  struct ble_gatt_attr *attr,
+  void *arg
+)
+{
+  const uint32_t seq = (uint32_t)(uintptr_t)arg;
+  const uint16_t status = error != nullptr ? error->status : 0;
+  bool failed = false;
+
+  portENTER_CRITICAL(&cpTxMux);
+  if (seq == cpWriteSeq && cpWriteInFlight)
+  {
+    cpWriteInFlight = false;
+    if (status != 0 && cpTxState == CpTxState::WAITING_RESPONSE)
+    {
+      cpWriteFailed = true;
+      failed = true;
+    }
+  }
+  portEXIT_CRITICAL(&cpTxMux);
+
+  if (failed)
+  {
+    EVT("[TRAINER] CP write rejected, status=%u", status);
+  }
+  return 0;
+}
+
+// Starts a write to the real Control Point and returns at once. The ATT write
+// response is reported to realControlPointWriteCallback on the host task; the
+// FTMS result arrives as an indication in realControlPointCallback.
 static bool writeRealControlPoint(const uint8_t *data, size_t length)
 {
-  if (!realConnected || realControlPointChr == nullptr)
+  if (!realConnected || realControlPointChr == nullptr || realClient == nullptr)
   {
     LOGLN("Real Control Point non disponibile");
     return false;
@@ -489,16 +546,36 @@ static bool writeRealControlPoint(const uint8_t *data, size_t length)
 
   printBytes("Write real CP", data, length);
 
-  bool ok = realControlPointChr->writeValue(
-    (uint8_t *)data,
-    length,
-    REAL_CP_WRITE_WITH_RESPONSE
+  uint32_t seq;
+  portENTER_CRITICAL(&cpTxMux);
+  seq = ++cpWriteSeq;
+  cpWriteInFlight = true;
+  cpWriteFailed = false;
+  cpWriteSince = millis();
+  portEXIT_CRITICAL(&cpTxMux);
+
+  int rc = ble_gattc_write_flat(
+    realClient->getConnHandle(),
+    realControlPointChr->getHandle(),
+    data,
+    (uint16_t)length,
+    realControlPointWriteCallback,
+    (void *)(uintptr_t)seq
   );
 
-  LOG("Write real CP result: ");
-  LOGLN(ok ? "OK" : "FAILED");
+  if (rc != 0)
+  {
+    portENTER_CRITICAL(&cpTxMux);
+    if (seq == cpWriteSeq)
+    {
+      cpWriteInFlight = false;
+    }
+    portEXIT_CRITICAL(&cpTxMux);
+    EVT("[TRAINER] CP write failed to start, rc=%d", rc);
+    return false;
+  }
 
-  return ok;
+  return true;
 }
 
 // =====================================================
@@ -604,6 +681,7 @@ static void realIndoorBikeDataCallback(
   packetsFromTrainer++;
 
   const unsigned long now = millis();
+  lastTrainerPacketAt = now;
   int16_t filteredWatts = 0;
   bool sendStarted = false;
 
@@ -708,8 +786,27 @@ static void realControlPointCallback(
   }
 
   // Emit status notifications ONLY after real trainer confirms success
+  if (result != FTMS_CP_RES_SUCCESS)
+  {
+    EVT("[TRAINER] CP opcode=0x%02X refused by trainer, res=0x%02X", opcode, result);
+  }
+
   if (result == FTMS_CP_RES_SUCCESS)
   {
+    if (opcode == FTMS_CP_OP_SET_TARGET_POWER ||
+        opcode == FTMS_CP_OP_SET_INDOOR_BIKE_SIM ||
+        opcode == FTMS_CP_OP_SET_TARGET_RESISTANCE)
+    {
+      lastControl = completed;
+      lastControl.connHandle = CommandQueue::NO_CONN_HANDLE;
+      lastControl.retriesLeft = CP_MAX_RETRIES;
+      hasLastControl = true;
+    }
+    else if (opcode == FTMS_CP_OP_STOP_PAUSE)
+    {
+      hasLastControl = false;
+    }
+
     if (opcode == FTMS_CP_OP_SET_TARGET_POWER)
     {
       activeTargetPower = completed.targetValue;
@@ -809,14 +906,9 @@ class VirtualControlPointCallbacks : public NimBLECharacteristicCallbacks
     portENTER_CRITICAL(&cpTxMux);
     if (opcode == FTMS_CP_OP_SET_TARGET_POWER)
     {
-      if (ergOwnerHandle == CommandQueue::NO_CONN_HANDLE || ergOwnerHandle == clientConnHandle)
-      {
-        ergOwnerHandle = clientConnHandle;
-      }
-      else
-      {
-        blockedByErgOwner = true;
-      }
+      // The client that most recently set a target power owns ERG: an app running a
+      // workout can never be locked out by another client that spoke first.
+      ergOwnerHandle = clientConnHandle;
     }
     else if (opcode == FTMS_CP_OP_SET_INDOOR_BIKE_SIM ||
              opcode == FTMS_CP_OP_SET_TARGET_RESISTANCE ||
@@ -835,7 +927,7 @@ class VirtualControlPointCallbacks : public NimBLECharacteristicCallbacks
 
     if (blockedByErgOwner)
     {
-      Serial.printf("[CP IGNORED] connHandle=%d blocked by ergOwner=%d, opcode=0x%02X\n",
+      EVT("[CP IGNORED] connHandle=%d blocked by ergOwner=%d, opcode=0x%02X",
         clientConnHandle, ergOwnerHandle, opcode);
       sendVirtualControlPointResponse(opcode, FTMS_CP_RES_SUCCESS, clientConnHandle);
       return;
@@ -920,16 +1012,19 @@ class ProxyServerCallbacks : public NimBLEServerCallbacks
 {
   void onConnect(NimBLEServer *server, NimBLEConnInfo &connInfo) override
   {
-    Serial.printf("[BLE] Connect: connHandle=%d, addr=%s, total=%d\n",
+    EVT("[BLE] Connect: connHandle=%d, addr=%s, total=%d, interval=%u (x1.25ms), latency=%u, timeout=%u (x10ms)",
       connInfo.getConnHandle(),
       connInfo.getAddress().toString().c_str(),
-      server->getConnectedCount());
+      server->getConnectedCount(),
+      connInfo.getConnInterval(),
+      connInfo.getConnLatency(),
+      connInfo.getConnTimeout());
   }
 
   void onDisconnect(NimBLEServer *server, NimBLEConnInfo &connInfo, int reason) override
   {
     uint16_t handle = connInfo.getConnHandle();
-    Serial.printf("[BLE] Disconnect: connHandle=%d, addr=%s, reason=0x%04X, remaining=%d\n",
+    EVT("[BLE] Disconnect: connHandle=%d, addr=%s, reason=0x%04X, remaining=%d",
       handle,
       connInfo.getAddress().toString().c_str(),
       reason,
@@ -976,10 +1071,10 @@ class RealClientCallbacks : public NimBLEClientCallbacks
 
   void onDisconnect(NimBLEClient *client, int reason) override
   {
-    LOG("Disconnesso dal trainer reale, reason=");
-    LOGLN(reason);
+    EVT("[TRAINER] Disconnected, reason=0x%04X, packets=%lu", reason, (unsigned long)packetsFromTrainer);
 
     realConnected = false;
+    silenceDisconnectRequested = false;
     proxyReady = false;
 
     realIndoorBikeDataChr = nullptr;
@@ -991,6 +1086,9 @@ class RealClientCallbacks : public NimBLEClientCallbacks
     QueuedCommand inFlight = pendingCp;
     cpTxState = CpTxState::IDLE;
     pendingCp.connHandle = CommandQueue::NO_CONN_HANDLE;
+    cpWriteInFlight = false;
+    cpWriteFailed = false;
+    cpWriteSeq++; // Ignore the write callback of the dead connection.
     portEXIT_CRITICAL(&cpTxMux);
 
     if (wasWaiting)
@@ -1021,8 +1119,9 @@ class RealClientCallbacks : public NimBLEClientCallbacks
 
     stopProxyAdvertising();
 
+    // Reconnect quickly: riders are mid-workout.
     doScan = true;
-    lastScanAt = millis() + 3000;
+    lastScanAt = millis() + RECONNECT_SCAN_DELAY_MS;
   }
 
   void onMTUChange(NimBLEClient *client, uint16_t MTU) override
@@ -1173,14 +1272,34 @@ static bool connectToRealTrainer()
 
   realConnected = true;
   proxyReady = true;
+  lastTrainerPacketAt = millis();
+  silenceDisconnectRequested = false;
 
   // Take control of the trainer once; app Request Control writes are answered locally.
+  // Then replay the last accepted target, so a reconnect mid-workout restores ERG/simulation.
   // Must follow realConnected = true, which writeRealControlPoint requires.
   if (realControlPointChr != nullptr && realControlPointChr->canWrite())
   {
-    uint8_t reqCtrl[1] = {FTMS_CP_OP_REQUEST_CONTROL};
-    writeRealControlPoint(reqCtrl, sizeof(reqCtrl));
+    if (hasLastControl)
+    {
+      QueuedCommand restore = lastControl;
+      if (commandQueue.pushFront(restore))
+      {
+        EVT("[TRAINER] Restoring last control opcode=0x%02X target=%d", restore.opcode, restore.targetValue);
+      }
+    }
+
+    QueuedCommand reqCtrl = {};
+    reqCtrl.opcode = FTMS_CP_OP_REQUEST_CONTROL;
+    reqCtrl.len = 1;
+    reqCtrl.data[0] = FTMS_CP_OP_REQUEST_CONTROL;
+    reqCtrl.connHandle = CommandQueue::NO_CONN_HANDLE;
+    reqCtrl.retriesLeft = 0;
+    commandQueue.pushFront(reqCtrl);
+    processQueuedCommands();
   }
+
+  EVT("[TRAINER] Connected, control requested");
 
   LOGLN("Trainer reale connesso. Proxy pronto per Garmin/Zwift/MyWhoosh.");
 
@@ -1529,37 +1648,79 @@ static void setupScanner()
 // COMMAND PROCESSING & STATE MACHINE
 // =====================================================
 
+// Requeues a failed command for another attempt, or fails it to its sender.
+static void retryOrFail(QueuedCommand cmd, const char *why)
+{
+  if (cmd.retriesLeft > 0)
+  {
+    cmd.retriesLeft--;
+    if (commandQueue.pushFront(cmd))
+    {
+      EVT("[CP] opcode=0x%02X %s, retrying (%u left)", cmd.opcode, why, cmd.retriesLeft);
+      return;
+    }
+  }
+
+  EVT("[CP] opcode=0x%02X %s, failing to connHandle=%d", cmd.opcode, why, cmd.connHandle);
+  sendVirtualControlPointResponse(cmd.opcode, FTMS_CP_RES_OPERATION_FAILED, cmd.connHandle);
+}
+
+// Drops the trainer link so the normal reconnect path (scan, connect, Request Control,
+// restore last target) runs. Used when the link looks up but is no longer working.
+static void forceTrainerReconnect(const char *why)
+{
+  if (!realConnected || realClient == nullptr || silenceDisconnectRequested) return;
+
+  EVT("[WATCHDOG] %s: forcing trainer reconnect", why);
+  silenceDisconnectRequested = true;
+  silenceDisconnectAt = millis();
+  realClient->disconnect();
+}
+
 static void processQueuedCommands()
 {
   const unsigned long now = millis();
 
-  // If an acknowledged command is currently awaiting confirmation from the real trainer
   portENTER_CRITICAL(&cpTxMux);
   bool waiting = cpTxState == CpTxState::WAITING_RESPONSE;
-  bool timedOut = waiting && now - pendingCpSince > CP_TIMEOUT_MS;
+  bool writeFailed = waiting && cpWriteFailed;
+  bool timedOut = waiting && !writeFailed && now - pendingCpSince > CP_TIMEOUT_MS;
+  bool writeInFlight = cpWriteInFlight;
+  unsigned long writeSince = cpWriteSince;
   QueuedCommand expired = pendingCp;
-  if (timedOut)
+  if (writeFailed)
+  {
+    cpTxState = CpTxState::IDLE;
+    cpWriteFailed = false;
+  }
+  else if (timedOut)
   {
     cpTxState = CpTxState::TIMED_OUT;
     pendingCp.connHandle = CommandQueue::NO_CONN_HANDLE;
   }
   portEXIT_CRITICAL(&cpTxMux);
 
+  if (writeFailed)
+  {
+    retryOrFail(expired, "rejected by trainer link");
+    return;
+  }
+
   if (waiting)
   {
     if (timedOut)
     {
-      if (expired.retriesLeft > 0 && expired.connHandle != CommandQueue::NO_CONN_HANDLE)
-      {
-        expired.retriesLeft--;
-        if (commandQueue.pushFront(expired))
-        {
-          LOGLN("Control Point transaction timeout, retrying");
-          return;
-        }
-      }
-      LOGLN("Control Point transaction timeout");
-      sendVirtualControlPointResponse(expired.opcode, FTMS_CP_RES_OPERATION_FAILED, expired.connHandle);
+      retryOrFail(expired, "timed out");
+    }
+    return;
+  }
+
+  // Only one ATT request may be outstanding: wait for the previous write response.
+  if (writeInFlight)
+  {
+    if (now - writeSince > CP_WRITE_STUCK_MS)
+    {
+      forceTrainerReconnect("Control Point write unanswered");
     }
     return;
   }
@@ -1578,7 +1739,7 @@ static void processQueuedCommands()
   }
 
   // Start waiting before the write: the trainer's response is delivered on the
-  // host task and can arrive before writeValue returns.
+  // host task and can arrive before the write call returns.
   portENTER_CRITICAL(&cpTxMux);
   cpTxState = CpTxState::WAITING_RESPONSE;
   pendingCp = cmd;
@@ -1596,17 +1757,7 @@ static void processQueuedCommands()
     }
     portEXIT_CRITICAL(&cpTxMux);
 
-    if (cmd.retriesLeft > 0 && cmd.connHandle != CommandQueue::NO_CONN_HANDLE)
-    {
-      cmd.retriesLeft--;
-      if (commandQueue.pushFront(cmd))
-      {
-        LOGLN("Real CP write failed, retrying");
-        return;
-      }
-    }
-
-    sendVirtualControlPointResponse(cmd.opcode, FTMS_CP_RES_OPERATION_FAILED, cmd.connHandle);
+    retryOrFail(cmd, "write failed");
   }
 }
 
@@ -1828,6 +1979,10 @@ void setup()
   NimBLEDevice::setPower(ESP_PWR_LVL_P9);
   NimBLEDevice::setMTU(185);
 
+#ifdef MYNEWT_VAL_MSYS_1_BLOCK_COUNT
+  Serial.printf("NimBLE msys1 blocks: %d\n", (int)MYNEWT_VAL_MSYS_1_BLOCK_COUNT);
+#endif
+
   setupProxyServer();
   setupScanner();
 
@@ -1919,7 +2074,23 @@ void loop()
 
     if (staleTriggered)
     {
+      EVT("[WATCHDOG] No trainer data for %lu ms: reporting 0 W", POWER_STALE_TIMEOUT_MS);
       notifyBoth(0);
+    }
+
+    // Trainer link health: the trainer streams data even when idle. If it goes silent,
+    // drop and rebuild the link; if even that does not complete, restart the bridge.
+    // Signed difference: the host task may stamp a packet after 'now' was read.
+    const unsigned long lastPacketAt = lastTrainerPacketAt;
+    if (!silenceDisconnectRequested && (long)(now - lastPacketAt) > (long)TRAINER_SILENCE_RECONNECT_MS)
+    {
+      forceTrainerReconnect("Trainer silent");
+    }
+    else if (silenceDisconnectRequested && now - silenceDisconnectAt > TRAINER_RECONNECT_STUCK_MS)
+    {
+      EVT("[WATCHDOG] Trainer disconnect did not complete: restarting bridge");
+      Serial.flush();
+      esp_restart();
     }
   }
 

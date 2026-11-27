@@ -9,6 +9,8 @@
 inline unsigned long testNow = 0;
 inline unsigned long millis() { return testNow; }
 inline void delay(unsigned long ms) { testNow += ms; }
+inline unsigned restartCalls = 0;
+inline void esp_restart() { ++restartCalls; }
 constexpr int OUTPUT=1, HIGH=1, LOW=0, HEX=16;
 inline void pinMode(int, int) {}
 inline void digitalWrite(int, int) {}
@@ -31,6 +33,7 @@ struct TestSerial {
   template<class... T> void print(T...) {}
   template<class... T> void println(T...) {}
   template<class... T> void printf(T...) {}
+  void flush() {}
   int available() { return 0; }
   int read() { return 0; }
 };

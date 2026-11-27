@@ -51,9 +51,25 @@ Bluetooth callback (a blocking write there can deadlock the NimBLE host task).
 - **Target power, simulation, resistance, stop**: queued and sent one at a time. The app
   gets the trainer's own response, only on its connection. Repeated updates from the same
   app are merged while queued, so a slider drag sends only the latest value.
-- A command fails with *Operation Failed* when the trainer doesn't answer within 1.2 s, when
-  the trainer disconnects, or when the queue is full. A late answer after a timeout is
-  dropped.
+- Writes to the trainer are asynchronous: `loop()` never blocks on the trainer, and only one
+  write is outstanding at a time. A write left unanswered for 5 s rebuilds the trainer link.
+- Target power, simulation and resistance are retried twice (timeout 1.5 s, write error, or
+  *Control Not Permitted*, which first re-sends Request Control). After that, or when the
+  trainer disconnects or the queue is full, the app gets *Operation Failed*. A late answer
+  after a timeout is dropped.
+- The client that most recently set a target power owns ERG: simulation, resistance and stop
+  from another client are answered locally and never reach the trainer.
+- The last command the trainer accepted is replayed after every reconnect, so a workout
+  continues at the right target.
+
+## Watchdogs
+
+- No trainer data for 3 s: Garmin and the app are sent 0 W.
+- No trainer data for 5 s (it streams at 4 Hz even when idle): the trainer link is dropped and
+  rebuilt. If that disconnect does not complete within 10 s, the ESP32 restarts.
+- Rare events (connections with their parameters, disconnect reasons, retries, failures,
+  watchdogs) are always printed with a millisecond timestamp. `make log` records them to
+  `logs/` during a ride.
 - Responses with no recipient (serial console commands, or an app that left) are never
   broadcast to other clients.
 

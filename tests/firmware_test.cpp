@@ -66,6 +66,19 @@ static bool lastCpIs(uint8_t opcode,uint8_t result,uint16_t handle) {
   return d.handle==handle && d.bytes==Bytes{FTMS_CP_OP_RESPONSE_CODE,opcode,result};
 }
 static const Bytes& lastTrainerWrite() { return realControlPointChr->writes.back(); }
+static void reconnectTrainer() {
+  testNow=lastScanAt; loop();
+  advertise(trainer); loop();
+  CHECK(realConnected && proxyReady);
+}
+// After a (re)connect: answer Request Control and the replayed target, if any.
+static void settleControlOnConnect() {
+  CHECK(lastTrainerWrite()==Bytes{FTMS_CP_OP_REQUEST_CONTROL});
+  reply(FTMS_CP_OP_REQUEST_CONTROL);
+  processQueuedCommands();
+  if(cpTxState==CpTxState::WAITING_RESPONSE) reply(pendingCp.opcode);
+  CHECK(cpTxState==CpTxState::IDLE && commandQueue.isEmpty());
+}
 
 // ---------- tests ----------
 
@@ -249,6 +262,23 @@ static void protectsActiveErgOwnerFromOtherClientCommands() {
   writeCp({FTMS_CP_OP_RESET},APP);
 }
 
+static void lastClientToSetTargetPowerOwnsErg() {
+  // Garmin sets a target first: it must not lock the workout app out.
+  writeCp({FTMS_CP_OP_SET_TARGET_POWER,150,0},GARMIN);
+  processQueuedCommands(); reply(FTMS_CP_OP_SET_TARGET_POWER);
+  writeCp({FTMS_CP_OP_SET_TARGET_POWER,200,0},APP);
+  processQueuedCommands();
+  CHECK((lastTrainerWrite()==Bytes{FTMS_CP_OP_SET_TARGET_POWER,200,0}));
+  reply(FTMS_CP_OP_SET_TARGET_POWER);
+  CHECK(lastCpIs(FTMS_CP_OP_SET_TARGET_POWER,FTMS_CP_RES_SUCCESS,APP) && activeTargetPower==200);
+  // Garmin's simulation update no longer reaches the trainer.
+  const auto writes=realControlPointChr->writes.size();
+  writeCp({FTMS_CP_OP_SET_INDOOR_BIKE_SIM,0,0,1,0,4,32},GARMIN);
+  processQueuedCommands();
+  CHECK(realControlPointChr->writes.size()==writes);
+  writeCp({FTMS_CP_OP_RESET},APP);
+}
+
 static void retriesControlCommandOnWriteFailAndTimeout() {
   const auto indications=cpIndications();
   // First write fails, retry succeeds.
@@ -382,6 +412,77 @@ static void survivesTwentyTrainerReconnects() {
   }
 }
 
+static void restoresLastTargetAfterTrainerReconnect() {
+  settleControlOnConnect();
+  writeCp({FTMS_CP_OP_SET_TARGET_POWER,210,0},APP);
+  processQueuedCommands(); reply(FTMS_CP_OP_SET_TARGET_POWER);
+  CHECK(activeTargetPower==210);
+  disconnectTrainer();
+  reconnectTrainer();
+  CHECK(lastTrainerWrite()==Bytes{FTMS_CP_OP_REQUEST_CONTROL});
+  reply(FTMS_CP_OP_REQUEST_CONTROL);
+  const auto indications=cpIndications();
+  processQueuedCommands();
+  CHECK((lastTrainerWrite()==Bytes{FTMS_CP_OP_SET_TARGET_POWER,210,0}));
+  reply(FTMS_CP_OP_SET_TARGET_POWER);
+  CHECK(cpTxState==CpTxState::IDLE && activeTargetPower==210);
+  CHECK(cpIndications()==indications); // Replay has no app recipient.
+}
+
+static void silentTrainerIsReconnectedThenBridgeRestarts() {
+  // Trainer stops streaming while the link still looks up: reconnect.
+  const auto calls=realClient->disconnectCalls;
+  testNow+=TRAINER_SILENCE_RECONNECT_MS-1; loop();
+  CHECK(realConnected && realClient->disconnectCalls==calls);
+  testNow+=2; loop();
+  CHECK(!realConnected && realClient->disconnectCalls==calls+1 && doScan);
+  reconnectTrainer();
+  settleControlOnConnect();
+
+  // A disconnect that never completes ends in a restart.
+  realClient->disconnectCompletes=false;
+  testNow+=TRAINER_SILENCE_RECONNECT_MS+1; loop();
+  CHECK(realConnected && restartCalls==0);
+  testNow+=TRAINER_RECONNECT_STUCK_MS+1; loop();
+  CHECK(restartCalls==1);
+  realClient->disconnectCompletes=true;
+  disconnectTrainer();
+  reconnectTrainer();
+  settleControlOnConnect();
+}
+
+static void unansweredWriteRebuildsTrainerLink() {
+  auto* control=realControlPointChr;
+  control->answerWrites=false;
+  writeCp({FTMS_CP_OP_SET_TARGET_POWER,230,0},APP);
+  processQueuedCommands();
+  testNow+=CP_TIMEOUT_MS+1; processQueuedCommands(); // Times out, retry queued.
+  const auto writes=realControlPointChr->writes.size();
+  processQueuedCommands();
+  CHECK(realControlPointChr->writes.size()==writes); // Never two ATT requests at once.
+  uint8_t telemetry[]={0x40,0,0,0,200,0};
+  testNow+=CP_WRITE_STUCK_MS+1;
+  realIndoorBikeDataCallback(nullptr,telemetry,sizeof(telemetry),true); // Telemetry still flows.
+  processQueuedCommands();
+  CHECK(!realConnected);
+  CHECK(lastCpIs(FTMS_CP_OP_SET_TARGET_POWER,FTMS_CP_RES_OPERATION_FAILED,APP));
+  control->answerWrites=true;
+  reconnectTrainer();
+  settleControlOnConnect();
+}
+
+static void rejectedWriteResponseIsRetried() {
+  realControlPointChr->writeRspStatus=0x0103;
+  writeCp({FTMS_CP_OP_SET_TARGET_POWER,180,0},APP);
+  processQueuedCommands();
+  realControlPointChr->writeRspStatus=0;
+  processQueuedCommands(); // Notices the failure, requeues.
+  processQueuedCommands(); // Sends the retry.
+  CHECK((lastTrainerWrite()==Bytes{FTMS_CP_OP_SET_TARGET_POWER,180,0}));
+  reply(FTMS_CP_OP_SET_TARGET_POWER);
+  CHECK(lastCpIs(FTMS_CP_OP_SET_TARGET_POWER,FTMS_CP_RES_SUCCESS,APP) && activeTargetPower==180);
+}
+
 static void failedConnectOrSubscribeReturnsToScanning() {
   disconnectTrainer(); realClient->connectOk=false; doConnectReal=true;
   loop(); CHECK(!realClient && !realConnected && doScan);
@@ -444,6 +545,7 @@ int main() {
     T(rejectsEmptyAndOversizedWrites),
     T(forwardsErgTargetAndRoutesResponseToSender),
     T(protectsActiveErgOwnerFromOtherClientCommands),
+    T(lastClientToSetTargetPowerOwnsErg),
     T(retriesControlCommandOnWriteFailAndTimeout),
     T(reacquiresControlOnControlNotPermittedAndRetries),
     T(forwardsSimulationParameters),
@@ -453,6 +555,10 @@ int main() {
     T(timesOutAndDropsLateResponse),
     T(departedAppGetsNoResponseAndOthersGetNoBroadcast),
     T(survivesTwentyTrainerReconnects),
+    T(restoresLastTargetAfterTrainerReconnect),
+    T(silentTrainerIsReconnectedThenBridgeRestarts),
+    T(unansweredWriteRebuildsTrainerLink),
+    T(rejectedWriteResponseIsRetried),
     T(failedConnectOrSubscribeReturnsToScanning),
     T(retriesScanWhenScanStartFails),
     T(queueCoalescesPerClient),

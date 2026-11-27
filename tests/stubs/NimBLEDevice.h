@@ -27,6 +27,9 @@ public:
   explicit NimBLEConnInfo(uint16_t h=1): handle(h) {}
   uint16_t getConnHandle() const { return handle; }
   NimBLEAddress getAddress() const { return NimBLEAddress("aa:bb"); }
+  uint16_t getConnInterval() const { return 24; }
+  uint16_t getConnLatency() const { return 0; }
+  uint16_t getConnTimeout() const { return 400; }
 };
 class NimBLECharacteristic;
 struct NimBLECharacteristicCallbacks {
@@ -126,8 +129,26 @@ struct NimBLEScan {
 };
 class NimBLERemoteCharacteristic;
 using RemoteCallback=void(*)(NimBLERemoteCharacteristic*,uint8_t*,size_t,bool);
+struct ble_gatt_error { uint16_t status; uint16_t att_handle; };
+struct ble_gatt_attr { uint16_t handle; uint16_t offset; void* om; };
+typedef int ble_gatt_attr_fn(uint16_t,const struct ble_gatt_error*,struct ble_gatt_attr*,void*);
 struct NimBLERemoteCharacteristic {
+  inline static std::map<uint16_t,NimBLERemoteCharacteristic*> byHandle;
+  inline static uint16_t nextHandle=1;
+  uint16_t handle=nextHandle++;
+  NimBLERemoteCharacteristic() {byHandle[handle]=this;}
+  ~NimBLERemoteCharacteristic() {byHandle.erase(handle);}
+  NimBLERemoteCharacteristic(const NimBLERemoteCharacteristic&)=delete;
+  uint16_t getHandle() const {return handle;}
   bool writable=true,notifiable=true,indicatable=true,subscribeOk=true,writeOk=true;
+  // ATT write response: answered=false leaves the write pending (peer never answers).
+  bool answerWrites=true;
+  uint16_t writeRspStatus=0;
+  ble_gatt_attr_fn* pendingCb=nullptr; void* pendingArg=nullptr;
+  void answerPendingWrite(uint16_t status=0) {
+    if(!pendingCb) return;
+    auto cb=pendingCb; pendingCb=nullptr; ble_gatt_error e{status,handle}; cb(1,&e,nullptr,pendingArg);
+  }
   RemoteCallback callback=nullptr;
   std::vector<std::vector<uint8_t>> writes;
   std::function<void()> afterWrite; // Simulates a peer response arriving before writeValue returns.
@@ -154,8 +175,23 @@ struct NimBLEClientCallbacks {
   virtual void onMTUChange(NimBLEClient*,uint16_t) {}
   virtual bool onConnParamsUpdateRequest(NimBLEClient*,const ble_gap_upd_params*) {return true;}
 };
+// Asynchronous write, as in NimBLE: the ATT response reaches cb later (here: at once,
+// unless the characteristic is set not to answer).
+inline int ble_gattc_write_flat(uint16_t,uint16_t attr,const void* data,uint16_t len,ble_gatt_attr_fn* cb,void* arg) {
+  auto it=NimBLERemoteCharacteristic::byHandle.find(attr);
+  if(it==NimBLERemoteCharacteristic::byHandle.end()) return 1;
+  auto* c=it->second;
+  if(!c->writeOk) return 1;
+  auto* d=static_cast<const uint8_t*>(data);
+  c->writes.push_back({d,d+len});
+  c->pendingCb=cb; c->pendingArg=arg;
+  if(c->answerWrites) c->answerPendingWrite(c->writeRspStatus);
+  if(c->afterWrite) {auto hook=c->afterWrite; c->afterWrite=nullptr; hook();}
+  return 0;
+}
 struct NimBLEClient {
   NimBLEClientCallbacks* callbacks=nullptr;
+  uint16_t getConnHandle() const {return 1;}
   NimBLERemoteService service;
   bool connectOk=true;
   void setClientCallbacks(NimBLEClientCallbacks* c,bool) {callbacks=c;}
@@ -163,7 +199,9 @@ struct NimBLEClient {
   void setConnectTimeout(int) {}
   bool connect(NimBLEAddress) {return connectOk;}
   NimBLERemoteService* getService(const NimBLEUUID&) {return &service;}
-  void disconnect() {if(callbacks) callbacks->onDisconnect(this,0);}
+  bool disconnectCompletes=true; // false: the link never reports the disconnect
+  unsigned disconnectCalls=0;
+  void disconnect() {++disconnectCalls; if(disconnectCompletes && callbacks) callbacks->onDisconnect(this,0);}
 };
 struct NimBLEDevice {
   inline static NimBLEAdvertising advertising;
