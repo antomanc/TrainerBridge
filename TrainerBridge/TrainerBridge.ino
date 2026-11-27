@@ -118,6 +118,38 @@ static NimBLECharacteristic *virtualStatusChr = nullptr;
 
 static bool proxyAdvertisingStartedOnce = false;
 
+// Per-characteristic subscriber lists (fixed capacity, zero heap allocations).
+// Avoids NimBLECharacteristic::notify(buf, len) sending unsolicited notifications
+// to every connected peer regardless of CCCD subscription.
+struct SubscriberList {
+  static constexpr size_t MAX_SUBS = 4;
+  uint16_t handles[MAX_SUBS] = {};
+  size_t count = 0;
+
+  void setSubscribed(uint16_t handle, bool subscribed) {
+    for (size_t i = 0; i < count; i++) {
+      if (handles[i] == handle) {
+        if (!subscribed) {
+          handles[i] = handles[count - 1];
+          count--;
+        }
+        return;
+      }
+    }
+    if (subscribed && count < MAX_SUBS) {
+      handles[count++] = handle;
+    }
+  }
+
+  void clear() { count = 0; }
+};
+
+static portMUX_TYPE subMux = portMUX_INITIALIZER_UNLOCKED;
+static SubscriberList cpsSubscribers;
+static SubscriberList cscSubscribers;
+static SubscriberList ibdSubscribers;
+static SubscriberList statusSubscribers;
+
 // Telemetry state shared between NimBLE callbacks and loop() watchdog.
 // Touch powerFilter, virtualSpeedModel and ftmsStartedNotified only inside
 // telemetryMux, and perform BLE/Serial calls after leaving the critical section.
@@ -131,6 +163,7 @@ static portMUX_TYPE cpTxMux = portMUX_INITIALIZER_UNLOCKED;
 static volatile CpTxState cpTxState = CpTxState::IDLE;
 static QueuedCommand pendingCp = {};
 static unsigned long pendingCpSince = 0;
+static uint16_t ergOwnerHandle = CommandQueue::NO_CONN_HANDLE;
 static int16_t activeTargetPower = 0;
 
 // Packet counters and diagnostics
@@ -246,6 +279,33 @@ static void stopProxyAdvertising()
 // GATT SERVER NOTIFICATIONS
 // =====================================================
 
+static void notifySubscribed(
+  NimBLECharacteristic *chr,
+  SubscriberList &subs,
+  const uint8_t *data,
+  size_t len
+)
+{
+  if (chr == nullptr) return;
+
+  chr->setValue(data, len);
+
+  uint16_t targets[SubscriberList::MAX_SUBS];
+  size_t targetCount = 0;
+  portENTER_CRITICAL(&subMux);
+  targetCount = subs.count;
+  for (size_t i = 0; i < targetCount; i++)
+  {
+    targets[i] = subs.handles[i];
+  }
+  portEXIT_CRITICAL(&subMux);
+
+  for (size_t i = 0; i < targetCount; i++)
+  {
+    chr->notify(data, len, targets[i]);
+  }
+}
+
 static void notifyGarminCyclingPower(int16_t watts)
 {
   if (virtualCpsMeasurementChr == nullptr) return;
@@ -260,8 +320,7 @@ static void notifyGarminCyclingPower(int16_t watts)
     writeU32(cp, 4, virtualSpeedModel.getCumulativeRevs());
     writeU16(cp, 8, virtualSpeedModel.getLastWheelEventTime2048());
 
-    virtualCpsMeasurementChr->setValue(cp, sizeof(cp));
-    virtualCpsMeasurementChr->notify(cp, sizeof(cp));
+    notifySubscribed(virtualCpsMeasurementChr, cpsSubscribers, cp, sizeof(cp));
   }
   else
   {
@@ -269,8 +328,7 @@ static void notifyGarminCyclingPower(int16_t watts)
     writeU16(cp, 0, 0x0000);
     writeS16(cp, 2, watts);
 
-    virtualCpsMeasurementChr->setValue(cp, sizeof(cp));
-    virtualCpsMeasurementChr->notify(cp, sizeof(cp));
+    notifySubscribed(virtualCpsMeasurementChr, cpsSubscribers, cp, sizeof(cp));
   }
 
   packetsToGarmin++;
@@ -289,8 +347,7 @@ static void notifyGarminCyclingSpeed()
   writeU32(csc, 1, virtualSpeedModel.getCumulativeRevs());
   writeU16(csc, 5, virtualSpeedModel.getLastWheelEventTime1024());
 
-  virtualCscMeasurementChr->setValue(csc, sizeof(csc));
-  virtualCscMeasurementChr->notify(csc, sizeof(csc));
+  notifySubscribed(virtualCscMeasurementChr, cscSubscribers, csc, sizeof(csc));
 }
 
 static void notifyAppIndoorBikeData(int16_t watts, bool hasCadence = false, uint16_t cadence05Rpm = 0)
@@ -311,8 +368,7 @@ static void notifyAppIndoorBikeData(int16_t watts, bool hasCadence = false, uint
       writeU24(ftms, 6, distM);
       writeS16(ftms, 9, watts);
 
-      virtualIndoorBikeDataChr->setValue(ftms, sizeof(ftms));
-      virtualIndoorBikeDataChr->notify(ftms, sizeof(ftms));
+      notifySubscribed(virtualIndoorBikeDataChr, ibdSubscribers, ftms, sizeof(ftms));
     }
     else
     {
@@ -322,8 +378,7 @@ static void notifyAppIndoorBikeData(int16_t watts, bool hasCadence = false, uint
       writeU24(ftms, 4, distM);
       writeS16(ftms, 7, watts);
 
-      virtualIndoorBikeDataChr->setValue(ftms, sizeof(ftms));
-      virtualIndoorBikeDataChr->notify(ftms, sizeof(ftms));
+      notifySubscribed(virtualIndoorBikeDataChr, ibdSubscribers, ftms, sizeof(ftms));
     }
   }
   else
@@ -335,8 +390,7 @@ static void notifyAppIndoorBikeData(int16_t watts, bool hasCadence = false, uint
       writeU16(ftms, 2, cadence05Rpm);
       writeS16(ftms, 4, watts);
 
-      virtualIndoorBikeDataChr->setValue(ftms, sizeof(ftms));
-      virtualIndoorBikeDataChr->notify(ftms, sizeof(ftms));
+      notifySubscribed(virtualIndoorBikeDataChr, ibdSubscribers, ftms, sizeof(ftms));
     }
     else
     {
@@ -344,8 +398,7 @@ static void notifyAppIndoorBikeData(int16_t watts, bool hasCadence = false, uint
       writeU16(ftms, 0, FTMS_IBD_FLAG_MORE_DATA | FTMS_IBD_FLAG_INST_POWER); // 0x0041
       writeS16(ftms, 2, watts);
 
-      virtualIndoorBikeDataChr->setValue(ftms, sizeof(ftms));
-      virtualIndoorBikeDataChr->notify(ftms, sizeof(ftms));
+      notifySubscribed(virtualIndoorBikeDataChr, ibdSubscribers, ftms, sizeof(ftms));
     }
   }
 
@@ -367,8 +420,7 @@ static void notifyFtmsStatusNewPower(int16_t watts)
   status[0] = FTMS_STATUS_TARGET_POWER_CHANGED;
   writeS16(status, 1, watts);
 
-  virtualStatusChr->setValue(status, sizeof(status));
-  virtualStatusChr->notify(status, sizeof(status));
+  notifySubscribed(virtualStatusChr, statusSubscribers, status, sizeof(status));
 }
 
 static void notifyFtmsStatusStarted()
@@ -376,8 +428,7 @@ static void notifyFtmsStatusStarted()
   if (virtualStatusChr == nullptr) return;
 
   uint8_t status[1] = {FTMS_STATUS_STARTED};
-  virtualStatusChr->setValue(status, sizeof(status));
-  virtualStatusChr->notify(status, sizeof(status));
+  notifySubscribed(virtualStatusChr, statusSubscribers, status, sizeof(status));
 }
 
 static void notifyFtmsStatusStopped()
@@ -385,8 +436,7 @@ static void notifyFtmsStatusStopped()
   if (virtualStatusChr == nullptr) return;
 
   uint8_t status[2] = {FTMS_STATUS_STOPPED, 0x01}; // 0x01 = STOP per Bluetooth SIG FTMS spec
-  virtualStatusChr->setValue(status, sizeof(status));
-  virtualStatusChr->notify(status, sizeof(status));
+  notifySubscribed(virtualStatusChr, statusSubscribers, status, sizeof(status));
 }
 
 static void notifyFtmsStatusIndoorSimulation(const uint8_t *cmd, size_t len)
@@ -397,8 +447,7 @@ static void notifyFtmsStatusIndoorSimulation(const uint8_t *cmd, size_t len)
   status[0] = FTMS_STATUS_INDOOR_BIKE_SIM_CHANGED;
   memcpy(&status[1], &cmd[1], 6);
 
-  virtualStatusChr->setValue(status, sizeof(status));
-  virtualStatusChr->notify(status, sizeof(status));
+  notifySubscribed(virtualStatusChr, statusSubscribers, status, sizeof(status));
 }
 
 static void sendVirtualControlPointResponse(uint8_t requestedOpcode, uint8_t resultCode, uint16_t connHandle = CommandQueue::NO_CONN_HANDLE)
@@ -622,6 +671,29 @@ static void realControlPointCallback(
     return;
   }
 
+  // If the trainer lost control ownership (e.g. after a reset or internal timeout),
+  // automatically re-acquire control and retry the command from loop() before failing the app.
+  if (result == FTMS_CP_RES_CONTROL_NOT_PERMITTED &&
+      opcode != FTMS_CP_OP_REQUEST_CONTROL &&
+      completed.retriesLeft > 0)
+  {
+    completed.retriesLeft--;
+    QueuedCommand reqCtrl = {};
+    reqCtrl.opcode = FTMS_CP_OP_REQUEST_CONTROL;
+    reqCtrl.len = 1;
+    reqCtrl.data[0] = FTMS_CP_OP_REQUEST_CONTROL;
+    reqCtrl.connHandle = CommandQueue::NO_CONN_HANDLE;
+    reqCtrl.retriesLeft = 0;
+
+    // Push the original command first, then Request Control ahead of it.
+    if (commandQueue.pushFront(completed))
+    {
+      commandQueue.pushFront(reqCtrl);
+      LOGLN("Control not permitted: queued Request Control + retry");
+      return;
+    }
+  }
+
   // Forward the real trainer's confirmation only to the client that sent the command
   if (virtualControlPointChr != nullptr)
   {
@@ -714,13 +786,58 @@ class VirtualControlPointCallbacks : public NimBLECharacteristicCallbacks
 
     if (opcode == FTMS_CP_OP_RESET)
     {
+      portENTER_CRITICAL(&cpTxMux);
+      if (ergOwnerHandle == clientConnHandle)
+      {
+        ergOwnerHandle = CommandQueue::NO_CONN_HANDLE;
+      }
+      portEXIT_CRITICAL(&cpTxMux);
+
       sendVirtualControlPointResponse(opcode, FTMS_CP_RES_SUCCESS, clientConnHandle);
       if (virtualStatusChr != nullptr)
       {
         uint8_t st[1] = {FTMS_STATUS_RESET};
-        virtualStatusChr->setValue(st, sizeof(st));
-        virtualStatusChr->notify(st, sizeof(st));
+        notifySubscribed(virtualStatusChr, statusSubscribers, st, sizeof(st));
       }
+      return;
+    }
+
+    // Protect an active ERG session (e.g. MyWhoosh) from conflicting control writes
+    // sent by a second client (e.g. Garmin paired as Smart Trainer). Answer the other
+    // client with SUCCESS locally so it stays connected without overwriting the trainer.
+    bool blockedByErgOwner = false;
+    portENTER_CRITICAL(&cpTxMux);
+    if (opcode == FTMS_CP_OP_SET_TARGET_POWER)
+    {
+      if (ergOwnerHandle == CommandQueue::NO_CONN_HANDLE || ergOwnerHandle == clientConnHandle)
+      {
+        ergOwnerHandle = clientConnHandle;
+      }
+      else
+      {
+        blockedByErgOwner = true;
+      }
+    }
+    else if (opcode == FTMS_CP_OP_SET_INDOOR_BIKE_SIM ||
+             opcode == FTMS_CP_OP_SET_TARGET_RESISTANCE ||
+             opcode == FTMS_CP_OP_STOP_PAUSE)
+    {
+      if (ergOwnerHandle == clientConnHandle)
+      {
+        ergOwnerHandle = CommandQueue::NO_CONN_HANDLE;
+      }
+      else if (ergOwnerHandle != CommandQueue::NO_CONN_HANDLE)
+      {
+        blockedByErgOwner = true;
+      }
+    }
+    portEXIT_CRITICAL(&cpTxMux);
+
+    if (blockedByErgOwner)
+    {
+      Serial.printf("[CP IGNORED] connHandle=%d blocked by ergOwner=%d, opcode=0x%02X\n",
+        clientConnHandle, ergOwnerHandle, opcode);
+      sendVirtualControlPointResponse(opcode, FTMS_CP_RES_SUCCESS, clientConnHandle);
       return;
     }
 
@@ -730,8 +847,13 @@ class VirtualControlPointCallbacks : public NimBLECharacteristicCallbacks
       targetVal = readS16(cmd, 1);
     }
 
+    uint8_t retries = (opcode == FTMS_CP_OP_SET_TARGET_POWER ||
+                       opcode == FTMS_CP_OP_SET_INDOOR_BIKE_SIM ||
+                       opcode == FTMS_CP_OP_SET_TARGET_RESISTANCE)
+                      ? CP_MAX_RETRIES : 0;
+
     // Push into thread-safe coalescing command queue
-    if (!commandQueue.push(cmd, len, opcode, targetVal, clientConnHandle))
+    if (!commandQueue.push(cmd, len, opcode, targetVal, clientConnHandle, retries))
     {
       // Queue is full and could not coalesce
       sendVirtualControlPointResponse(opcode, FTMS_CP_RES_OPERATION_FAILED, clientConnHandle);
@@ -761,8 +883,30 @@ class GenericCharacteristicCallbacks : public NimBLECharacteristicCallbacks
 {
   void onSubscribe(NimBLECharacteristic *chr, NimBLEConnInfo &connInfo, uint16_t subValue) override
   {
+    uint16_t handle = connInfo.getConnHandle();
+    bool subscribed = subValue != 0;
+
+    portENTER_CRITICAL(&subMux);
+    if (chr == virtualCpsMeasurementChr)
+    {
+      cpsSubscribers.setSubscribed(handle, subscribed);
+    }
+    else if (chr == virtualCscMeasurementChr)
+    {
+      cscSubscribers.setSubscribed(handle, subscribed);
+    }
+    else if (chr == virtualIndoorBikeDataChr)
+    {
+      ibdSubscribers.setSubscribed(handle, subscribed);
+    }
+    else if (chr == virtualStatusChr)
+    {
+      statusSubscribers.setSubscribed(handle, subscribed);
+    }
+    portEXIT_CRITICAL(&subMux);
+
     Serial.printf("[SUBSCRIBE] chr=%s, connHandle=%d, val=%d\n",
-      chr->getUUID().toString().c_str(), connInfo.getConnHandle(), subValue);
+      chr->getUUID().toString().c_str(), handle, subValue);
   }
 };
 
@@ -784,16 +928,28 @@ class ProxyServerCallbacks : public NimBLEServerCallbacks
 
   void onDisconnect(NimBLEServer *server, NimBLEConnInfo &connInfo, int reason) override
   {
+    uint16_t handle = connInfo.getConnHandle();
     Serial.printf("[BLE] Disconnect: connHandle=%d, addr=%s, reason=0x%04X, remaining=%d\n",
-      connInfo.getConnHandle(),
+      handle,
       connInfo.getAddress().toString().c_str(),
       reason,
       server->getConnectedCount());
 
+    portENTER_CRITICAL(&subMux);
+    cpsSubscribers.setSubscribed(handle, false);
+    cscSubscribers.setSubscribed(handle, false);
+    ibdSubscribers.setSubscribed(handle, false);
+    statusSubscribers.setSubscribed(handle, false);
+    portEXIT_CRITICAL(&subMux);
+
     portENTER_CRITICAL(&cpTxMux);
-    if (pendingCp.connHandle == connInfo.getConnHandle())
+    if (pendingCp.connHandle == handle)
     {
       pendingCp.connHandle = CommandQueue::NO_CONN_HANDLE;
+    }
+    if (ergOwnerHandle == handle)
+    {
+      ergOwnerHandle = CommandQueue::NO_CONN_HANDLE;
     }
     portEXIT_CRITICAL(&cpTxMux);
   }
@@ -1393,6 +1549,15 @@ static void processQueuedCommands()
   {
     if (timedOut)
     {
+      if (expired.retriesLeft > 0 && expired.connHandle != CommandQueue::NO_CONN_HANDLE)
+      {
+        expired.retriesLeft--;
+        if (commandQueue.pushFront(expired))
+        {
+          LOGLN("Control Point transaction timeout, retrying");
+          return;
+        }
+      }
       LOGLN("Control Point transaction timeout");
       sendVirtualControlPointResponse(expired.opcode, FTMS_CP_RES_OPERATION_FAILED, expired.connHandle);
     }
@@ -1430,6 +1595,16 @@ static void processQueuedCommands()
       cpTxState = CpTxState::IDLE;
     }
     portEXIT_CRITICAL(&cpTxMux);
+
+    if (cmd.retriesLeft > 0 && cmd.connHandle != CommandQueue::NO_CONN_HANDLE)
+    {
+      cmd.retriesLeft--;
+      if (commandQueue.pushFront(cmd))
+      {
+        LOGLN("Real CP write failed, retrying");
+        return;
+      }
+    }
 
     sendVirtualControlPointResponse(cmd.opcode, FTMS_CP_RES_OPERATION_FAILED, cmd.connHandle);
   }
@@ -1726,30 +1901,24 @@ void loop()
     }
   }
 
-  // Power stale watchdog
+  // Power stale watchdog: zero output power if trainer telemetry pauses, but do not
+  // emit FTMS_STATUS_STOPPED so transient BLE hiccups never abort an ERG workout.
   if (realConnected)
   {
     const unsigned long now = millis();
     bool staleTriggered = false;
-    bool sendStopped = false;
 
     portENTER_CRITICAL(&telemetryMux);
-    if (powerFilter.isStale(now) && (powerFilter.getLastOutput() != 0 || ftmsStartedNotified))
+    if (powerFilter.isStale(now) && powerFilter.getLastOutput() != 0)
     {
       powerFilter.reset();
       virtualSpeedModel.stop(now);
-      sendStopped = ftmsStartedNotified;
-      ftmsStartedNotified = false;
       staleTriggered = true;
     }
     portEXIT_CRITICAL(&telemetryMux);
 
     if (staleTriggered)
     {
-      if (sendStopped)
-      {
-        notifyFtmsStatusStopped();
-      }
       notifyBoth(0);
     }
   }

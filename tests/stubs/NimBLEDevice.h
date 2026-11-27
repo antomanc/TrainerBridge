@@ -47,8 +47,9 @@ public:
   void setValue(const char* d) {value=d;}
   std::string getValue() const {return value;}
   NimBLEUUID getUUID() const {return NimBLEUUID(uint16_t{0});}
-  bool notify(const uint8_t* d,size_t n) {
-    for(auto h:subscribers) notifications.push_back({{d,d+n},h});
+  bool notify(const uint8_t* d,size_t n,uint16_t h=0xffff) {
+    if(h==0xffff) {for(auto s:subscribers) notifications.push_back({{d,d+n},s});}
+    else notifications.push_back({{d,d+n},h});
     return true;
   }
   bool indicate(const uint8_t* d,size_t n,uint16_t h=0xffff) {

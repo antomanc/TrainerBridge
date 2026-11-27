@@ -35,6 +35,16 @@ static void disconnectApp(uint16_t handle) {
   NimBLEConnInfo info(handle);
   static_cast<NimBLEServerCallbacks*>(&proxyServerCallbacks)->onDisconnect(proxyServer,info,19);
 }
+static void subscribeChr(NimBLECharacteristic* chr,uint16_t handle,uint16_t subValue=1) {
+  NimBLEConnInfo info(handle);
+  if(chr && chr->callbacks) chr->callbacks->onSubscribe(chr,info,subValue);
+}
+static void subscribeBothClients() {
+  for(auto* c:{virtualCpsMeasurementChr,virtualCscMeasurementChr,virtualIndoorBikeDataChr,virtualStatusChr}) {
+    subscribeChr(c,APP,1);
+    subscribeChr(c,GARMIN,1);
+  }
+}
 static void writeCp(const Bytes& data,uint16_t handle=APP) {
   virtualControlPointChr->setValue(data.data(),data.size());
   NimBLEConnInfo info(handle);
@@ -106,6 +116,7 @@ static void pausesAdvertisingAtTwoClients() {
 }
 
 static void sendsIdenticalTelemetryToEverySubscriber() {
+  subscribeBothClients();
   clearDeliveries();
   uint8_t telemetry[]={0x40,0,0,0,200,0}; // Speed and instantaneous power.
   realIndoorBikeDataCallback(nullptr,telemetry,sizeof(telemetry),true);
@@ -116,6 +127,20 @@ static void sendsIdenticalTelemetryToEverySubscriber() {
   }
   CHECK(readS16(virtualCpsMeasurementChr->notifications[0].bytes.data(),2)==200);
   CHECK(readS16(virtualIndoorBikeDataChr->notifications[0].bytes.data(),7)==200);
+}
+
+static void deliversNotificationsOnlyToSubscribedClients() {
+  subscribeChr(virtualCpsMeasurementChr,APP,0);
+  subscribeChr(virtualCscMeasurementChr,APP,0);
+  subscribeChr(virtualIndoorBikeDataChr,GARMIN,0);
+  clearDeliveries();
+  uint8_t telemetry[]={0x40,0,0,0,200,0};
+  testNow+=100;
+  realIndoorBikeDataCallback(nullptr,telemetry,sizeof(telemetry),true);
+  CHECK(virtualCpsMeasurementChr->notifications.size()==1 && virtualCpsMeasurementChr->notifications[0].handle==GARMIN);
+  CHECK(virtualCscMeasurementChr->notifications.size()==1 && virtualCscMeasurementChr->notifications[0].handle==GARMIN);
+  CHECK(virtualIndoorBikeDataChr->notifications.size()==1 && virtualIndoorBikeDataChr->notifications[0].handle==APP);
+  subscribeBothClients();
 }
 
 static void forwardsCadenceWhenPresent() {
@@ -132,18 +157,17 @@ static void forwardsCadenceWhenPresent() {
   CHECK(readS16(pkt.data(),9)==200);
 }
 
-static void staleWatchdogStopsStatusAndZeroesPower() {
+static void staleWatchdogZeroesPowerWithoutStoppingStatus() {
   clearDeliveries();
   uint8_t telemetry[]={0x40,0,0,0,200,0};
   testNow+=100;
   realIndoorBikeDataCallback(nullptr,telemetry,sizeof(telemetry),true);
-  CHECK(ftmsStartedNotified && powerFilter.getLastOutput()==200);
+  CHECK(powerFilter.getLastOutput()==200);
   clearDeliveries();
   testNow+=POWER_STALE_TIMEOUT_MS+1;
   loop();
-  CHECK(!ftmsStartedNotified && powerFilter.getLastOutput()==0 && virtualSpeedModel.getSpeedMps()==0);
-  CHECK(!virtualStatusChr->notifications.empty());
-  CHECK((virtualStatusChr->notifications.back().bytes==Bytes{FTMS_STATUS_STOPPED,0x01}));
+  CHECK(powerFilter.getLastOutput()==0 && virtualSpeedModel.getSpeedMps()==0);
+  CHECK(virtualStatusChr->notifications.empty());
   CHECK(readS16(virtualIndoorBikeDataChr->notifications.back().bytes.data(),7)==0);
 }
 
@@ -194,6 +218,72 @@ static void forwardsErgTargetAndRoutesResponseToSender() {
   CHECK(lastCpIs(FTMS_CP_OP_SET_TARGET_POWER,FTMS_CP_RES_SUCCESS,GARMIN));
   CHECK(cpTxState==CpTxState::IDLE && activeTargetPower==250);
   CHECK(virtualStatusChr->notifications.size()==statuses+2);
+  // Release GARMIN ERG ownership so subsequent tests from APP can take control.
+  writeCp({FTMS_CP_OP_RESET},GARMIN);
+}
+
+static void protectsActiveErgOwnerFromOtherClientCommands() {
+  writeCp({FTMS_CP_OP_SET_TARGET_POWER,240,0},APP);
+  processQueuedCommands();
+  reply(FTMS_CP_OP_SET_TARGET_POWER);
+  CHECK(lastCpIs(FTMS_CP_OP_SET_TARGET_POWER,FTMS_CP_RES_SUCCESS,APP));
+  const auto writesBefore=realControlPointChr->writes.size();
+
+  // Conflicting simulation & stop commands from GARMIN are acked locally without touching the trainer.
+  writeCp({FTMS_CP_OP_SET_INDOOR_BIKE_SIM,0,0,1,0,4,32},GARMIN);
+  CHECK(lastCpIs(FTMS_CP_OP_SET_INDOOR_BIKE_SIM,FTMS_CP_RES_SUCCESS,GARMIN));
+  writeCp({FTMS_CP_OP_STOP_PAUSE,1},GARMIN);
+  CHECK(lastCpIs(FTMS_CP_OP_STOP_PAUSE,FTMS_CP_RES_SUCCESS,GARMIN));
+  processQueuedCommands();
+  CHECK(realControlPointChr->writes.size()==writesBefore);
+
+  // Active ERG owner itself can still drop target power (e.g. 30/15s rest interval).
+  writeCp({FTMS_CP_OP_SET_TARGET_POWER,120,0},APP);
+  processQueuedCommands();
+  reply(FTMS_CP_OP_SET_TARGET_POWER);
+  CHECK(lastCpIs(FTMS_CP_OP_SET_TARGET_POWER,FTMS_CP_RES_SUCCESS,APP));
+  CHECK(activeTargetPower==120);
+  CHECK(realControlPointChr->writes.size()==writesBefore+1);
+
+  // Release ERG ownership cleanly.
+  writeCp({FTMS_CP_OP_RESET},APP);
+}
+
+static void retriesControlCommandOnWriteFailAndTimeout() {
+  const auto indications=cpIndications();
+  // First write fails, retry succeeds.
+  realControlPointChr->writeOk=false;
+  writeCp({FTMS_CP_OP_SET_TARGET_POWER,170,0},APP);
+  processQueuedCommands();
+  CHECK(cpIndications()==indications); // Not failed to app yet; queued for retry.
+  realControlPointChr->writeOk=true;
+  processQueuedCommands();
+  CHECK(cpTxState==CpTxState::WAITING_RESPONSE);
+  // First confirmation times out, retry succeeds.
+  testNow+=CP_TIMEOUT_MS+1;
+  processQueuedCommands();
+  CHECK(cpIndications()==indications); // Still retrying instead of failing app.
+  processQueuedCommands();
+  reply(FTMS_CP_OP_SET_TARGET_POWER);
+  CHECK(lastCpIs(FTMS_CP_OP_SET_TARGET_POWER,FTMS_CP_RES_SUCCESS,APP));
+  CHECK(activeTargetPower==170);
+}
+
+static void reacquiresControlOnControlNotPermittedAndRetries() {
+  const auto indications=cpIndications();
+  writeCp({FTMS_CP_OP_SET_TARGET_POWER,190,0},APP);
+  processQueuedCommands();
+  // Trainer rejects with CONTROL_NOT_PERMITTED: bridge must re-request control then retry.
+  reply(FTMS_CP_OP_SET_TARGET_POWER,FTMS_CP_RES_CONTROL_NOT_PERMITTED);
+  CHECK(cpIndications()==indications);
+  processQueuedCommands();
+  CHECK((lastTrainerWrite()==Bytes{FTMS_CP_OP_REQUEST_CONTROL}));
+  reply(FTMS_CP_OP_REQUEST_CONTROL,FTMS_CP_RES_SUCCESS);
+  processQueuedCommands();
+  CHECK((lastTrainerWrite()==Bytes{FTMS_CP_OP_SET_TARGET_POWER,190,0}));
+  reply(FTMS_CP_OP_SET_TARGET_POWER,FTMS_CP_RES_SUCCESS);
+  CHECK(lastCpIs(FTMS_CP_OP_SET_TARGET_POWER,FTMS_CP_RES_SUCCESS,APP));
+  CHECK(activeTargetPower==190);
 }
 
 static void forwardsSimulationParameters() {
@@ -250,12 +340,14 @@ static void departedAppGetsNoResponseAndOthersGetNoBroadcast() {
   CHECK(cpIndications()==indications && cpTxState==CpTxState::TIMED_OUT);
   reply(FTMS_CP_OP_SET_TARGET_POWER);
   CHECK(cpTxState==CpTxState::IDLE);
+  // Re-subscribe APP for subsequent reconnect tests.
+  subscribeBothClients();
 }
 
 static void survivesTwentyTrainerReconnects() {
   auto* client=realClient;
   for(int cycle=0;cycle<20;++cycle) {
-    writeCp({FTMS_CP_OP_SET_TARGET_POWER,180,0});
+    writeCp({FTMS_CP_OP_SET_INDOOR_BIKE_SIM,0,0,1,0,4,32});
     processQueuedCommands();
     CHECK(cpTxState==CpTxState::WAITING_RESPONSE);
     writeCp({FTMS_CP_OP_STOP_PAUSE,1},GARMIN);
@@ -267,7 +359,7 @@ static void survivesTwentyTrainerReconnects() {
 
     // In-flight and queued commands fail immediately, each to its sender.
     CHECK(cpIndications()==2);
-    CHECK((virtualControlPointChr->indications[0].bytes==Bytes{FTMS_CP_OP_RESPONSE_CODE,FTMS_CP_OP_SET_TARGET_POWER,FTMS_CP_RES_OPERATION_FAILED}));
+    CHECK((virtualControlPointChr->indications[0].bytes==Bytes{FTMS_CP_OP_RESPONSE_CODE,FTMS_CP_OP_SET_INDOOR_BIKE_SIM,FTMS_CP_RES_OPERATION_FAILED}));
     CHECK(virtualControlPointChr->indications[0].handle==APP);
     CHECK(lastCpIs(FTMS_CP_OP_STOP_PAUSE,FTMS_CP_RES_OPERATION_FAILED,GARMIN));
 
@@ -343,13 +435,17 @@ int main() {
     T(requestsTrainerControlOnConnect),
     T(pausesAdvertisingAtTwoClients),
     T(sendsIdenticalTelemetryToEverySubscriber),
+    T(deliversNotificationsOnlyToSubscribedClients),
     T(forwardsCadenceWhenPresent),
-    T(staleWatchdogStopsStatusAndZeroesPower),
+    T(staleWatchdogZeroesPowerWithoutStoppingStatus),
     T(rejectsTruncatedTelemetry),
     T(answersControlAndResetLocally),
     T(startIsAnsweredLocallyAndForwardedToTrainer),
     T(rejectsEmptyAndOversizedWrites),
     T(forwardsErgTargetAndRoutesResponseToSender),
+    T(protectsActiveErgOwnerFromOtherClientCommands),
+    T(retriesControlCommandOnWriteFailAndTimeout),
+    T(reacquiresControlOnControlNotPermittedAndRetries),
     T(forwardsSimulationParameters),
     T(handlesResponseArrivingBeforeWriteReturns),
     T(forwardsTrainerFailureWithoutStatusChange),

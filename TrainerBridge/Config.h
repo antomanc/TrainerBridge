@@ -51,7 +51,7 @@ static constexpr float DEFAULT_POWER_SCALE = 1.00f;
 // Alpha 1/4 keeps race/simulation response quick while reducing packet noise.
 static constexpr bool SMOOTH_OUTPUT_POWER = true;
 static constexpr uint8_t POWER_SMOOTHING_SHIFT = 2;
-static constexpr unsigned long POWER_STALE_TIMEOUT_MS = 1500;
+static constexpr unsigned long POWER_STALE_TIMEOUT_MS = 3000;
 
 // =====================================================
 // VIRTUAL SPEED & DISTANCE MODEL
@@ -89,7 +89,10 @@ static constexpr uint16_t CONN_TIMEOUT = 600; // 6 s (robust supervision timeout
 static constexpr bool REAL_CP_WRITE_WITH_RESPONSE = true;
 
 // Control Point transaction timeout in milliseconds
-static constexpr unsigned long CP_TIMEOUT_MS = 1200;
+static constexpr unsigned long CP_TIMEOUT_MS = 1500;
+
+// Automatic retry attempts for ERG / simulation / resistance commands before failing the client
+static constexpr uint8_t CP_MAX_RETRIES = 2;
 
 // Sensor Location exposed via Cycling Power Service (0x2A5D)
 // 0x00 = Other, 0x0B = Rear Wheel (avoids pedal calibration prompts on Garmin)

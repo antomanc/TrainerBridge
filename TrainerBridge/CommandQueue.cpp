@@ -15,7 +15,7 @@ bool CommandQueue::isCoalescentOpcode(uint8_t opcode)
           opcode == FTMS_CP_OP_SET_TARGET_RESISTANCE);
 }
 
-bool CommandQueue::push(const uint8_t *data, size_t len, uint8_t opcode, int16_t targetValue, uint16_t connHandle)
+bool CommandQueue::push(const uint8_t *data, size_t len, uint8_t opcode, int16_t targetValue, uint16_t connHandle, uint8_t retriesLeft)
 {
   if (data == nullptr || len == 0 || len > MAX_PAYLOAD_LEN) {
     return false;
@@ -33,6 +33,7 @@ bool CommandQueue::push(const uint8_t *data, size_t len, uint8_t opcode, int16_t
         memcpy(_buffer[idx].data, data, len);
         _buffer[idx].len = (uint8_t)len;
         _buffer[idx].targetValue = targetValue;
+        _buffer[idx].retriesLeft = retriesLeft;
         portEXIT_CRITICAL(&_mux);
         return true;
       }
@@ -49,9 +50,31 @@ bool CommandQueue::push(const uint8_t *data, size_t len, uint8_t opcode, int16_t
   _buffer[_tail].len = (uint8_t)len;
   _buffer[_tail].targetValue = targetValue;
   _buffer[_tail].connHandle = connHandle;
+  _buffer[_tail].retriesLeft = retriesLeft;
   memcpy(_buffer[_tail].data, data, len);
 
   _tail = (_tail + 1) % CAPACITY;
+  _count++;
+
+  portEXIT_CRITICAL(&_mux);
+  return true;
+}
+
+bool CommandQueue::pushFront(const QueuedCommand &cmd)
+{
+  if (cmd.len == 0 || cmd.len > MAX_PAYLOAD_LEN) {
+    return false;
+  }
+
+  portENTER_CRITICAL(&_mux);
+
+  if (_count >= CAPACITY) {
+    portEXIT_CRITICAL(&_mux);
+    return false;
+  }
+
+  _head = (_head + CAPACITY - 1) % CAPACITY;
+  _buffer[_head] = cmd;
   _count++;
 
   portEXIT_CRITICAL(&_mux);
