@@ -114,12 +114,13 @@ struct NimBLEScan {
   unsigned starts=0,clears=0;
   uint32_t duration=0;
   bool active=false;
+  bool startOk=true;
   void setScanCallbacks(NimBLEScanCallbacks* c,bool) {callbacks=c;}
   void setActiveScan(bool) {}
   void setInterval(int) {}
   void setWindow(int) {}
   void clearResults() {++clears;}
-  bool start(uint32_t ms,bool,bool) {++starts;duration=ms;active=true;return true;}
+  bool start(uint32_t ms,bool,bool) {++starts;duration=ms;active=startOk;return startOk;}
   void stop() {active=false;}
 };
 class NimBLERemoteCharacteristic;

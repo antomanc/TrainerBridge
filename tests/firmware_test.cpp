@@ -118,6 +118,35 @@ static void sendsIdenticalTelemetryToEverySubscriber() {
   CHECK(readS16(virtualIndoorBikeDataChr->notifications[0].bytes.data(),7)==200);
 }
 
+static void forwardsCadenceWhenPresent() {
+  clearDeliveries();
+  // Flags 0x0044: Instantaneous Speed (bit 0 clear) + Instantaneous Cadence (0x04) + Instantaneous Power (0x40)
+  // Speed = 0, Cadence = 180 (90.0 rpm in 0.5 rpm units), Power = 200 W
+  uint8_t telemetry[]={0x44,0x00, 0x00,0x00, 180,0x00, 200,0x00};
+  realIndoorBikeDataCallback(nullptr,telemetry,sizeof(telemetry),true);
+  CHECK(virtualIndoorBikeDataChr->notifications.size()==2);
+  const auto& pkt=virtualIndoorBikeDataChr->notifications[0].bytes;
+  CHECK(pkt.size()==11);
+  CHECK(readU16(pkt.data(),0)==(FTMS_IBD_FLAG_INST_CADENCE|FTMS_IBD_FLAG_TOTAL_DISTANCE|FTMS_IBD_FLAG_INST_POWER));
+  CHECK(readU16(pkt.data(),4)==180);
+  CHECK(readS16(pkt.data(),9)==200);
+}
+
+static void staleWatchdogStopsStatusAndZeroesPower() {
+  clearDeliveries();
+  uint8_t telemetry[]={0x40,0,0,0,200,0};
+  testNow+=100;
+  realIndoorBikeDataCallback(nullptr,telemetry,sizeof(telemetry),true);
+  CHECK(ftmsStartedNotified && powerFilter.getLastOutput()==200);
+  clearDeliveries();
+  testNow+=POWER_STALE_TIMEOUT_MS+1;
+  loop();
+  CHECK(!ftmsStartedNotified && powerFilter.getLastOutput()==0 && virtualSpeedModel.getSpeedMps()==0);
+  CHECK(!virtualStatusChr->notifications.empty());
+  CHECK((virtualStatusChr->notifications.back().bytes==Bytes{FTMS_STATUS_STOPPED,0x01}));
+  CHECK(readS16(virtualIndoorBikeDataChr->notifications.back().bytes.data(),7)==0);
+}
+
 static void rejectsTruncatedTelemetry() {
   uint8_t telemetry[]={0x40,0,0,0,200,0};
   int16_t parsed=0;
@@ -269,6 +298,18 @@ static void failedConnectOrSubscribeReturnsToScanning() {
   loop(); CHECK(!realClient && !proxyReady && doScan);
 }
 
+static void retriesScanWhenScanStartFails() {
+  scanner()->startOk=false;
+  const auto starts=scanner()->starts;
+  testNow=lastScanAt;
+  loop();
+  CHECK(scanner()->starts==starts+1 && !scanning && doScan);
+  scanner()->startOk=true;
+  testNow=lastScanAt;
+  loop();
+  CHECK(scanner()->starts==starts+2 && scanning && !doScan);
+}
+
 static void queueCoalescesPerClient() {
   CommandQueue queue;
   uint8_t command[]={FTMS_CP_OP_SET_TARGET_POWER,1,0};
@@ -302,6 +343,8 @@ int main() {
     T(requestsTrainerControlOnConnect),
     T(pausesAdvertisingAtTwoClients),
     T(sendsIdenticalTelemetryToEverySubscriber),
+    T(forwardsCadenceWhenPresent),
+    T(staleWatchdogStopsStatusAndZeroesPower),
     T(rejectsTruncatedTelemetry),
     T(answersControlAndResetLocally),
     T(startIsAnsweredLocallyAndForwardedToTrainer),
@@ -315,6 +358,7 @@ int main() {
     T(departedAppGetsNoResponseAndOthersGetNoBroadcast),
     T(survivesTwentyTrainerReconnects),
     T(failedConnectOrSubscribeReturnsToScanning),
+    T(retriesScanWhenScanStartFails),
     T(queueCoalescesPerClient),
     T(queueEnforcesBoundsAndCapacity),
 #undef T

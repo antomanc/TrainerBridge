@@ -118,6 +118,12 @@ static NimBLECharacteristic *virtualStatusChr = nullptr;
 
 static bool proxyAdvertisingStartedOnce = false;
 
+// Telemetry state shared between NimBLE callbacks and loop() watchdog.
+// Touch powerFilter, virtualSpeedModel and ftmsStartedNotified only inside
+// telemetryMux, and perform BLE/Serial calls after leaving the critical section.
+static portMUX_TYPE telemetryMux = portMUX_INITIALIZER_UNLOCKED;
+static bool ftmsStartedNotified = false;
+
 // Control Point transaction tracking.
 // Shared by loop() and the NimBLE host task: read and transition it only inside
 // cpTxMux, and make BLE/Serial calls after leaving the critical section.
@@ -287,40 +293,70 @@ static void notifyGarminCyclingSpeed()
   virtualCscMeasurementChr->notify(csc, sizeof(csc));
 }
 
-static void notifyAppIndoorBikeData(int16_t watts)
+static void notifyAppIndoorBikeData(int16_t watts, bool hasCadence = false, uint16_t cadence05Rpm = 0)
 {
   if (virtualIndoorBikeDataChr == nullptr) return;
 
   if (ENABLE_VIRTUAL_SPEED)
   {
-    uint8_t ftms[9];
-    writeU16(ftms, 0, FTMS_IBD_FLAG_TOTAL_DISTANCE | FTMS_IBD_FLAG_INST_POWER); // 0x0050: speed present, distance present, power present
     uint16_t speed001Kmh = (uint16_t)(virtualSpeedModel.getSpeedKmh() * 100.0f + 0.5f);
-    writeU16(ftms, 2, speed001Kmh);
-    writeU24(ftms, 4, virtualSpeedModel.getDistanceMeters());
-    writeS16(ftms, 7, watts);
+    uint32_t distM = virtualSpeedModel.getDistanceMeters();
 
-    virtualIndoorBikeDataChr->setValue(ftms, sizeof(ftms));
-    virtualIndoorBikeDataChr->notify(ftms, sizeof(ftms));
+    if (hasCadence)
+    {
+      uint8_t ftms[11];
+      writeU16(ftms, 0, FTMS_IBD_FLAG_INST_CADENCE | FTMS_IBD_FLAG_TOTAL_DISTANCE | FTMS_IBD_FLAG_INST_POWER); // 0x0054
+      writeU16(ftms, 2, speed001Kmh);
+      writeU16(ftms, 4, cadence05Rpm);
+      writeU24(ftms, 6, distM);
+      writeS16(ftms, 9, watts);
+
+      virtualIndoorBikeDataChr->setValue(ftms, sizeof(ftms));
+      virtualIndoorBikeDataChr->notify(ftms, sizeof(ftms));
+    }
+    else
+    {
+      uint8_t ftms[9];
+      writeU16(ftms, 0, FTMS_IBD_FLAG_TOTAL_DISTANCE | FTMS_IBD_FLAG_INST_POWER); // 0x0050: speed present, distance present, power present
+      writeU16(ftms, 2, speed001Kmh);
+      writeU24(ftms, 4, distM);
+      writeS16(ftms, 7, watts);
+
+      virtualIndoorBikeDataChr->setValue(ftms, sizeof(ftms));
+      virtualIndoorBikeDataChr->notify(ftms, sizeof(ftms));
+    }
   }
   else
   {
-    uint8_t ftms[4];
-    writeU16(ftms, 0, FTMS_IBD_FLAG_MORE_DATA | FTMS_IBD_FLAG_INST_POWER); // 0x0041
-    writeS16(ftms, 2, watts);
+    if (hasCadence)
+    {
+      uint8_t ftms[6];
+      writeU16(ftms, 0, FTMS_IBD_FLAG_MORE_DATA | FTMS_IBD_FLAG_INST_CADENCE | FTMS_IBD_FLAG_INST_POWER); // 0x0045
+      writeU16(ftms, 2, cadence05Rpm);
+      writeS16(ftms, 4, watts);
 
-    virtualIndoorBikeDataChr->setValue(ftms, sizeof(ftms));
-    virtualIndoorBikeDataChr->notify(ftms, sizeof(ftms));
+      virtualIndoorBikeDataChr->setValue(ftms, sizeof(ftms));
+      virtualIndoorBikeDataChr->notify(ftms, sizeof(ftms));
+    }
+    else
+    {
+      uint8_t ftms[4];
+      writeU16(ftms, 0, FTMS_IBD_FLAG_MORE_DATA | FTMS_IBD_FLAG_INST_POWER); // 0x0041
+      writeS16(ftms, 2, watts);
+
+      virtualIndoorBikeDataChr->setValue(ftms, sizeof(ftms));
+      virtualIndoorBikeDataChr->notify(ftms, sizeof(ftms));
+    }
   }
 
   packetsToApp++;
 }
 
-static void notifyBoth(int16_t watts)
+static void notifyBoth(int16_t watts, bool hasCadence = false, uint16_t cadence05Rpm = 0)
 {
   notifyGarminCyclingPower(watts);
   notifyGarminCyclingSpeed();
-  notifyAppIndoorBikeData(watts);
+  notifyAppIndoorBikeData(watts, hasCadence, cadence05Rpm);
 }
 
 static void notifyFtmsStatusNewPower(int16_t watts)
@@ -420,14 +456,25 @@ static bool writeRealControlPoint(const uint8_t *data, size_t length)
 // REAL TRAINER FTMS PARSER
 // =====================================================
 
-static bool parseRealIndoorBikeData(const uint8_t *pData, size_t length, int16_t &outPowerW)
+static bool parseRealIndoorBikeData(
+  const uint8_t *pData,
+  size_t length,
+  int16_t &outPowerW,
+  uint16_t *outCadence05Rpm = nullptr,
+  bool *outHasCadence = nullptr
+)
 {
+  if (outHasCadence != nullptr) *outHasCadence = false;
+  if (outCadence05Rpm != nullptr) *outCadence05Rpm = 0;
+
   if (length < 2) return false;
 
   uint16_t flags = readU16(pData, 0);
   size_t index = 2;
   bool powerPresent = false;
   int16_t parsedPowerW = 0;
+  bool cadencePresent = false;
+  uint16_t parsedCadence05Rpm = 0;
 
   // More Data bit 0: when clear, Instantaneous Speed is present (uint16)
   if ((flags & FTMS_IBD_FLAG_MORE_DATA) == 0)
@@ -443,10 +490,12 @@ static bool parseRealIndoorBikeData(const uint8_t *pData, size_t length, int16_t
     index += 2;
   }
 
-  // Instantaneous Cadence
+  // Instantaneous Cadence (0.5 rpm resolution)
   if (flags & FTMS_IBD_FLAG_INST_CADENCE)
   {
     if (index + 2 > length) return false;
+    parsedCadence05Rpm = readU16(pData, index);
+    cadencePresent = true;
     index += 2;
   }
 
@@ -482,6 +531,8 @@ static bool parseRealIndoorBikeData(const uint8_t *pData, size_t length, int16_t
   if (!powerPresent) return false;
 
   outPowerW = parsedPowerW;
+  if (outHasCadence != nullptr) *outHasCadence = cadencePresent;
+  if (outCadence05Rpm != nullptr) *outCadence05Rpm = parsedCadence05Rpm;
   return true;
 }
 
@@ -497,30 +548,35 @@ static void realIndoorBikeDataCallback(
 )
 {
   int16_t rawPower = 0;
-  if (!parseRealIndoorBikeData(pData, length, rawPower)) return;
+  uint16_t cadence05Rpm = 0;
+  bool hasCadence = false;
+  if (!parseRealIndoorBikeData(pData, length, rawPower, &cadence05Rpm, &hasCadence)) return;
 
   packetsFromTrainer++;
 
-  int16_t filteredWatts = powerFilter.update(rawPower, millis());
+  const unsigned long now = millis();
+  int16_t filteredWatts = 0;
+  bool sendStarted = false;
 
+  portENTER_CRITICAL(&telemetryMux);
+  filteredWatts = powerFilter.update(rawPower, now);
   if (ENABLE_VIRTUAL_SPEED)
   {
-    virtualSpeedModel.update(filteredWatts, millis());
+    virtualSpeedModel.update(filteredWatts, now);
   }
-
-  static bool ftmsStartedNotified = false;
   if (filteredWatts > 0 && !ftmsStartedNotified)
   {
-    notifyFtmsStatusStarted();
     ftmsStartedNotified = true;
+    sendStarted = true;
   }
-  else if (filteredWatts == 0 && ftmsStartedNotified && powerFilter.isStale(millis()))
+  portEXIT_CRITICAL(&telemetryMux);
+
+  if (sendStarted)
   {
-    notifyFtmsStatusStopped();
-    ftmsStartedNotified = false;
+    notifyFtmsStatusStarted();
   }
 
-  notifyBoth(filteredWatts);
+  notifyBoth(filteredWatts, hasCadence, cadence05Rpm);
 }
 
 static void realControlPointCallback(
@@ -792,8 +848,17 @@ class RealClientCallbacks : public NimBLEClientCallbacks
       sendVirtualControlPointResponse(dropped.opcode, FTMS_CP_RES_OPERATION_FAILED, dropped.connHandle);
     }
 
+    portENTER_CRITICAL(&telemetryMux);
     powerFilter.reset();
     virtualSpeedModel.stop(millis());
+    bool sendStopped = ftmsStartedNotified;
+    ftmsStartedNotified = false;
+    portEXIT_CRITICAL(&telemetryMux);
+
+    if (sendStopped)
+    {
+      notifyFtmsStatusStopped();
+    }
 
     // Notify connected clients with 0 W so Garmin and Zwift do not freeze on old power
     notifyBoth(0);
@@ -1188,7 +1253,7 @@ static void setupFitnessMachineService()
   virtualControlPointChr->setCallbacks(&virtualControlPointCallbacks);
 
   // Fitness Machine Feature: 8 bytes
-  uint32_t machineFeatures = 0x00004080; // Power + Resistance supported
+  uint32_t machineFeatures = 0x00004082; // Cadence + Power + Resistance supported
   if (ENABLE_VIRTUAL_SPEED)
   {
     machineFeatures |= 0x00000004; // Bit 2: Total Distance Supported
@@ -1639,7 +1704,13 @@ void loop()
     scanning = true;
     doScan = false;
 
-    scan->start(8000, false, true);
+    if (!scan->start(8000, false, true))
+    {
+      Serial.println("Avvio scan fallito. Riprovo tra 3 secondi.");
+      scanning = false;
+      doScan = true;
+      lastScanAt = millis() + 3000;
+    }
   }
 
   // Keep proxy advertising active whenever fewer than 2 clients are connected
@@ -1656,11 +1727,31 @@ void loop()
   }
 
   // Power stale watchdog
-  if (realConnected && powerFilter.getLastOutput() != 0 && powerFilter.isStale(millis()))
+  if (realConnected)
   {
-    powerFilter.reset();
-    virtualSpeedModel.stop(millis());
-    notifyBoth(0);
+    const unsigned long now = millis();
+    bool staleTriggered = false;
+    bool sendStopped = false;
+
+    portENTER_CRITICAL(&telemetryMux);
+    if (powerFilter.isStale(now) && (powerFilter.getLastOutput() != 0 || ftmsStartedNotified))
+    {
+      powerFilter.reset();
+      virtualSpeedModel.stop(now);
+      sendStopped = ftmsStartedNotified;
+      ftmsStartedNotified = false;
+      staleTriggered = true;
+    }
+    portEXIT_CRITICAL(&telemetryMux);
+
+    if (staleTriggered)
+    {
+      if (sendStopped)
+      {
+        notifyFtmsStatusStopped();
+      }
+      notifyBoth(0);
+    }
   }
 
 #if DEBUG_LOG
