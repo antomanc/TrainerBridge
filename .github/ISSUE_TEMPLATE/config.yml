@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Install from your browser
+    url: https://antomanc.github.io/TrainerBridge/
+    about: Flash TrainerBridge onto an ESP32 with Chrome or Edge, no programming needed.

@@ -1,0 +1,62 @@
+name: Compatibility report
+description: Tell us which trainer, Garmin (or other device) and app you tried, whether it worked or not.
+title: "[Compatibility] <trainer> + <device> + <app>"
+labels: [compatibility]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks! Every report, including "it didn't work", helps the next rider.
+        It goes into the compatibility table in the README.
+  - type: input
+    id: trainer
+    attributes:
+      label: Trainer
+      description: Brand and model, as sold.
+      placeholder: Van Rysel D100
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Bike computer or watch
+      placeholder: Garmin Edge 1040, firmware 27.xx
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: App
+      placeholder: MyWhoosh on Windows
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: TrainerBridge version and board
+      placeholder: v0.1.0 from the web installer, ESP32 DevKit V1
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - Works
+        - Works with problems
+        - Doesn't work
+    validations:
+      required: true
+  - type: checkboxes
+    id: features
+    attributes:
+      label: What worked
+      options:
+        - label: The device pairs as Smart Trainer
+        - label: The device pairs as Power / Speed sensors
+        - label: App controls the trainer (ERG or slope)
+        - label: Power, speed and distance recorded on the device
+        - label: Ride uploaded to Garmin Connect with Training Effect
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Anything odd, steps you needed, or the serial log (`status` output) if something failed.

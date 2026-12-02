@@ -1,0 +1,62 @@
+name: Pages
+
+# Publishes site/ to GitHub Pages with the latest release's firmware next to it, so the
+# browser installer (ESP Web Tools) can fetch it from the same origin.
+on:
+  push:
+    branches: [main]
+    paths: ['site/**', 'docs/how-it-works.svg', '.github/workflows/pages.yml']
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Assemble site
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p _site
+          cp -r site/. _site/
+          cp docs/how-it-works.svg _site/
+          # Newest release, pre-releases included. With none yet, the page shows a
+          # "coming soon" note instead of the install button.
+          tag="$(gh release list --limit 1 --exclude-drafts --json tagName --jq '.[0].tagName // empty')"
+          if [ -n "$tag" ]; then
+            mkdir -p _site/firmware
+            gh release download "$tag" --pattern trainerbridge-esp32.bin --dir _site/firmware
+            jq -n --arg v "$tag" '{
+              name: "TrainerBridge",
+              version: $v,
+              new_install_prompt_erase: true,
+              builds: [{ chipFamily: "ESP32", parts: [{ path: "trainerbridge-esp32.bin", offset: 0 }] }]
+            }' > _site/firmware/manifest.json
+            cat _site/firmware/manifest.json
+          else
+            echo "No release yet: publishing the site without firmware."
+          fi
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

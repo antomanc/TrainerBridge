@@ -1,6 +1,6 @@
 # TrainerBridge
 
-**Turn an ESP32 into a Bluetooth bridge that lets Zwift and your Garmin use the same smart trainer at the same time.**
+**Turn an ESP32 into a Bluetooth bridge that lets Zwift or MyWhoosh and your Garmin use the same smart trainer at the same time.**
 
 Many trainers accept only one Bluetooth connection at a time, so you pick: ERG mode in the app, or power
 and speed on your Garmin. TrainerBridge connects to the trainer once and re-publishes it as a
@@ -9,15 +9,15 @@ new device that **several apps and bike computers can pair with at once**. Apps 
 
 <p align="center"><img src="docs/how-it-works.svg" alt="The trainer connects once to TrainerBridge on an ESP32, which re-publishes it to Zwift for control and to a Garmin for power, speed and distance" width="100%"></p>
 
-```bash
-make deps upload   # pinned ESP32 core + NimBLE, then build and flash
-```
+**[Install it from your browser →](https://antomanc.github.io/TrainerBridge/)** No programming:
+an ESP32 board, a USB cable and Chrome or Edge.
 
 [![CI](https://github.com/antomanc/TrainerBridge/actions/workflows/ci.yml/badge.svg)](https://github.com/antomanc/TrainerBridge/actions)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
-> Tested on a standard ESP32 DevKit with the Decathlon Van Rysel D100. Other FTMS trainers
-> should work: pair them by advertised name or MAC address.
+> **Tested** on a classic ESP32 DevKit with a Decathlon Van Rysel D100, a Garmin Forerunner 970,
+> Zwift and MyWhoosh. Other Bluetooth FTMS trainers, Garmin Edge computers and FTMS apps should
+> work but haven't been tried yet: [see compatibility](#compatibility) and tell us how it goes.
 
 ## Why
 
@@ -33,15 +33,28 @@ TrainerBridge sits in between and gives everyone what they need from one trainer
 
 | | |
 |---|---|
-| **Apps** | Zwift, MyWhoosh, TrainerDay and any FTMS app see a controllable trainer: ERG target power, simulation grade, start/stop, routed to the real trainer |
-| **Garmin** | Edge and watches pair it as a **Smart Trainer**, or as separate **Power** and **Speed** sensors |
+| **Apps** | Zwift, MyWhoosh and other FTMS apps see a controllable trainer: ERG target power, simulation grade, start/stop, routed to the real trainer |
+| **Garmin** | Watches (and, untested, Edge computers) pair it as a **Smart Trainer**, or as separate **Power** and **Speed** sensors |
 | **Speed & distance** | Physics-based virtual speed on a flat road (CdA, rolling resistance, 85 kg rider + bike), with flywheel coasting so Garmin doesn't auto-pause |
 | **Multi-client** | App and Garmin connected together; each gets the same telemetry, and control responses go only to the client that sent the command |
 | **Recovery** | Trainer power-cycled? Clients get 0 W immediately, and the bridge keeps scanning and reconnects on its own |
 | **Status LED** | Blinks while searching, solid once the trainer is connected. No serial monitor needed |
 | **Diagnostics** | Serial console with live status, power calibration and manual ERG commands |
 
-## Quick start
+## Install
+
+### From your browser (easiest)
+
+1. Get a classic **ESP32 DevKit** board (ESP32-WROOM-32, often sold as "ESP32 DevKit V1",
+   about 5–10 €) and a USB data cable. ESP32-S2, S3, C3 and C6 boards are not supported yet.
+2. Open **[antomanc.github.io/TrainerBridge](https://antomanc.github.io/TrainerBridge/)** in
+   Chrome or Edge on a computer, plug in the board and click **Install**.
+3. Power the board from any USB charger near the trainer. That's it.
+
+If the board isn't detected, install the USB driver for its chip (CP210x or CH340) and try
+another cable: many are charge-only.
+
+### From source
 
 You need an ESP32 (the classic ESP32, e.g. a DevKit V1), a USB cable and
 [Arduino CLI](https://arduino.github.io/arduino-cli/) (or the Arduino IDE with
@@ -61,8 +74,25 @@ Then pair your devices with **TrainerBridge**:
 TrainerBridge. You get power, speed and distance over one connection. If asked for a wheel
 size, use **2096 mm**. (Alternatively, add it as a *Speed/Cadence* sensor and a *Power* sensor.)
 
-**Zwift, MyWhoosh, TrainerDay**: in the pairing screen, choose TrainerBridge for both
+**Zwift, MyWhoosh**: in the pairing screen, choose TrainerBridge for both
 **Controllable** and **Power Source**.
+
+## Compatibility
+
+What has actually been ridden. Tried another combination?
+[Report it](https://github.com/antomanc/TrainerBridge/issues/new?template=compatibility.yml),
+whether it worked or not.
+
+| Trainer | Bike computer / watch | App | Result |
+|---|---|---|---|
+| Van Rysel D100 | Garmin Forerunner 970 | Zwift | ✅ Works |
+| Van Rysel D100 | Garmin Forerunner 970 | MyWhoosh | ✅ Works |
+| Van Rysel D100 | Garmin Edge (any) | any | ❔ Untested, should work |
+| Other Bluetooth FTMS trainer | any | any | ❔ Untested, should work |
+
+TrainerBridge is most useful with trainers that accept **only one Bluetooth connection** and
+have no ANT+, like the D100: without it, the app and your Garmin can't both connect.
+Trainers that speak only proprietary protocols (no FTMS) are not supported.
 
 ## Configure
 

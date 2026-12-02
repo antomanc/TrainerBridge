@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TrainerBridge: use your smart trainer with Zwift or MyWhoosh and Garmin at once</title>
+<meta name="description" content="Your trainer accepts only one Bluetooth connection, like the Van Rysel D100? TrainerBridge turns a 5–10 € ESP32 into a bridge so Zwift or MyWhoosh and your Garmin connect at the same time. Install it from your browser.">
+<link rel="canonical" href="https://antomanc.github.io/TrainerBridge/">
+<meta property="og:title" content="TrainerBridge: one trainer, your app and your Garmin at the same time">
+<meta property="og:description" content="A 5–10 € ESP32 shares a single-connection Bluetooth trainer (like the Van Rysel D100) with Zwift or MyWhoosh and your Garmin. Open source, install from your browser.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://antomanc.github.io/TrainerBridge/">
+<meta property="og:image" content="https://antomanc.github.io/TrainerBridge/how-it-works.svg">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2316a34a'/%3E%3Cpath d='M7 16h18M19 10l6 6-6 6M13 10l-6 6 6 6' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
+<style>
+:root {
+  --bg: #f7f8f6;
+  --surface: #ffffff;
+  --text: #14181f;
+  --muted: #5a6472;
+  --line: #e2e5e9;
+  --accent: #15803d;
+  --accent-strong: #166534;
+  --accent-soft: #dcfce7;
+  --on-accent: #ffffff;
+  --warn-soft: #fef3c7;
+  --warn-text: #78350f;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1214;
+    --surface: #171b1f;
+    --text: #e8ebee;
+    --muted: #9aa3ad;
+    --line: #2a3036;
+    --accent: #22c55e;
+    --accent-strong: #4ade80;
+    --accent-soft: #12301d;
+    --on-accent: #06210f;
+    --warn-soft: #3a2a0c;
+    --warn-text: #fcd34d;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1214; --surface: #171b1f; --text: #e8ebee; --muted: #9aa3ad; --line: #2a3036;
+  --accent: #22c55e; --accent-strong: #4ade80; --accent-soft: #12301d; --on-accent: #06210f;
+  --warn-soft: #3a2a0c; --warn-text: #fcd34d; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+a { color: var(--accent-strong); }
+.wrap { max-width: 860px; margin: 0 auto; padding: 0 16px; }
+header.top { display: flex; justify-content: space-between; align-items: center; padding: 18px 0; }
+.brand { font-weight: 700; text-decoration: none; color: var(--text); display: flex; gap: 10px; align-items: center; }
+.brand svg { width: 28px; height: 28px; }
+.gh { color: var(--muted); text-decoration: none; font-size: 15px; }
+.hero { padding: 40px 0 28px; }
+.hero h1 { font-size: clamp(30px, 6vw, 46px); line-height: 1.12; margin: 0 0 18px; letter-spacing: -0.02em; text-wrap: balance; }
+.hero p.lead { font-size: 19px; color: var(--muted); margin: 0 0 26px; max-width: 640px; }
+.cta { display: flex; gap: 12px; flex-wrap: wrap; }
+.btn {
+  display: inline-block; padding: 12px 20px; border-radius: 10px; font-weight: 600;
+  text-decoration: none; border: 1px solid var(--line); color: var(--text); background: var(--surface);
+  font-size: 16px; cursor: pointer; font-family: inherit;
+}
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn.primary:hover { filter: brightness(1.07); }
+section { padding: 34px 0; border-top: 1px solid var(--line); }
+section h2 { font-size: 26px; margin: 0 0 16px; letter-spacing: -0.01em; }
+.problems { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.problems li { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+.problems li strong { display: block; }
+.problems li span { color: var(--muted); font-size: 15px; }
+figure { margin: 0; }
+figure img { width: 100%; height: auto; border-radius: 14px; border: 1px solid var(--line); display: block; }
+figcaption { color: var(--muted); font-size: 15px; margin-top: 10px; }
+ol.steps { padding-left: 22px; margin: 0 0 22px; }
+ol.steps li { margin-bottom: 10px; }
+.install-box { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
+.install-box .version { color: var(--muted); font-size: 14px; margin-top: 10px; }
+.note { background: var(--warn-soft); color: var(--warn-text); border-radius: 10px; padding: 12px 14px; font-size: 15px; margin-top: 14px; }
+.cols { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+.card h3 { margin: 0 0 8px; font-size: 17px; }
+.card p { margin: 0; color: var(--muted); font-size: 15px; }
+.table-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 15px; min-width: 520px; }
+th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+tr:last-child td { border-bottom: 0; }
+th { color: var(--muted); font-weight: 600; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; }
+.ok { color: var(--accent-strong); font-weight: 600; }
+.unk { color: var(--muted); }
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; margin-bottom: 10px; }
+summary { cursor: pointer; font-weight: 600; }
+details p { color: var(--muted); margin: 10px 0 2px; font-size: 16px; }
+footer { padding: 30px 0 50px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--line); }
+footer p { margin: 6px 0; }
+code { font-size: 0.92em; background: var(--accent-soft); padding: 1px 5px; border-radius: 5px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <a class="brand" href="./">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#16a34a"/><path d="M7 16h18M19 10l6 6-6 6M13 10l-6 6 6 6" stroke="white" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      TrainerBridge
+    </a>
+    <a class="gh" href="https://github.com/antomanc/TrainerBridge">GitHub ↗</a>
+  </header>
+
+  <div class="hero">
+    <h1>Ride with your app and your Garmin on the same trainer</h1>
+    <p class="lead">Many smart trainers, like the Van Rysel D100, accept only one Bluetooth connection: once Zwift or MyWhoosh connects, your Garmin can't. TrainerBridge turns a 5–10&nbsp;€ ESP32 board into a bridge so both connect at the same time.</p>
+    <div class="cta">
+      <a class="btn primary" href="#install">Install from your browser</a>
+      <a class="btn" href="https://github.com/antomanc/TrainerBridge">View the source</a>
+    </div>
+  </div>
+
+  <section>
+    <h2>Sounds familiar?</h2>
+    <ul class="problems">
+      <li><strong>Your Garmin can't find the trainer while Zwift or MyWhoosh is running.</strong><span>The trainer has one Bluetooth slot and the app took it.</span></li>
+      <li><strong>Your trainer has no ANT+.</strong><span>So the usual trick of app on Bluetooth and Garmin on ANT+ doesn't work.</span></li>
+      <li><strong>You import the app's FIT file into Garmin Connect and metrics are missing.</strong><span>Training Effect and load come from the device that records the ride. With TrainerBridge your Garmin records it.</span></li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>How it works</h2>
+    <figure>
+      <img src="how-it-works.svg" width="900" height="300" alt="The trainer connects once to TrainerBridge on an ESP32, which re-publishes it to Zwift or MyWhoosh for control and to a Garmin for power, speed and distance">
+      <figcaption>TrainerBridge is the only device connected to the trainer. Your app keeps full control (ERG, slope) and your Garmin gets power, speed and distance (plus cadence, if your trainer measures it).</figcaption>
+    </figure>
+  </section>
+
+  <section id="install">
+    <h2>Install</h2>
+    <ol class="steps">
+      <li>Get a classic <strong>ESP32 DevKit</strong> board (ESP32-WROOM-32, often sold as “ESP32 DevKit V1”) and a USB <em>data</em> cable. S2, S3, C3 and C6 boards are not supported yet.</li>
+      <li>Open this page in <strong>Chrome or Edge on a computer</strong>, plug in the board and click Install.</li>
+      <li>Power the board from any USB charger near the trainer and turn the trainer on. The board’s LED blinks while it searches and stays on once it’s connected.</li>
+    </ol>
+    <div class="install-box">
+      <div id="install-ready" hidden>
+        <esp-web-install-button id="installer">
+          <button slot="activate" class="btn primary">Install TrainerBridge</button>
+          <span slot="unsupported">Your browser can’t flash boards. Open this page in Chrome or Edge on a computer.</span>
+          <span slot="not-allowed">Flashing needs a secure connection (https).</span>
+        </esp-web-install-button>
+        <div class="version" id="version"></div>
+      </div>
+      <div id="install-pending">
+        The first ready-to-flash release is on its way. Until then you can
+        <a href="https://github.com/antomanc/TrainerBridge#from-source">build it from source</a>.
+      </div>
+      <div class="note">Board not detected? Install the USB driver for its chip (CP210x or CH340) and try another cable: many are charge-only.</div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Pair your devices</h2>
+    <div class="cols">
+      <div class="card">
+        <h3>Garmin watch or Edge</h3>
+        <p><em>Settings › Sensors › Add Sensor › Smart Trainer</em>, then pick TrainerBridge. If asked for a wheel size, use 2096&nbsp;mm. Pair your heart rate strap with the Garmin too.</p>
+      </div>
+      <div class="card">
+        <h3>Zwift or MyWhoosh</h3>
+        <p>In the pairing screen choose TrainerBridge for both <strong>Controllable</strong> and <strong>Power Source</strong>.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="compatibility">
+    <h2>Compatibility</h2>
+    <p>Only combinations someone has actually ridden are marked as working.</p>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Trainer</th><th>Garmin / device</th><th>App</th><th>Result</th></tr></thead>
+        <tbody>
+          <tr><td>Van Rysel D100</td><td>Garmin Forerunner 970</td><td>Zwift</td><td class="ok">Works</td></tr>
+          <tr><td>Van Rysel D100</td><td>Garmin Forerunner 970</td><td>MyWhoosh</td><td class="ok">Works</td></tr>
+          <tr><td>Van Rysel D100</td><td>Garmin Edge</td><td>any</td><td class="unk">Untested, should work</td></tr>
+          <tr><td>Other Bluetooth FTMS trainer</td><td>any</td><td>any</td><td class="unk">Untested, should work</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Tried another combination? <a href="https://github.com/antomanc/TrainerBridge/issues/new?template=compatibility.yml">Report it</a>, whether it worked or not.</p>
+  </section>
+
+  <section>
+    <h2>Questions</h2>
+    <details>
+      <summary>Will Garmin Connect show Training Effect?</summary>
+      <p>It should: your Garmin records the ride itself, so it computes Training Effect like on an outdoor ride. It relies mostly on heart rate, so pair your heart rate strap with the Garmin. Many straps can connect to the Garmin and the app at the same time.</p>
+    </details>
+    <details>
+      <summary>Is the speed on my Garmin the same as in the app?</summary>
+      <p>No. TrainerBridge computes a virtual speed from your power, as if you were riding on a flat road. The app uses its own course and gradient, so the two will differ.</p>
+    </details>
+    <details>
+      <summary>Do I need ANT+?</summary>
+      <p>No. Everything is Bluetooth. Your Garmin must support Bluetooth sensors, as most recent Edge computers and sports watches do.</p>
+    </details>
+    <details>
+      <summary>Will I get the ride twice in Garmin Connect?</summary>
+      <p>If the app also uploads to Garmin Connect, yes. Turn off the app’s Garmin upload, or delete one of the two.</p>
+    </details>
+    <details>
+      <summary>My trainer isn’t a D100. Will it work?</summary>
+      <p>Any trainer that speaks Bluetooth FTMS should work, but only the D100 has been tested so far. Trainers with only proprietary protocols are not supported. If you try it, please report the result.</p>
+    </details>
+    <details>
+      <summary>Is it safe? Does it need an account or internet?</summary>
+      <p>No account, no internet, no app to install. The firmware is open source (GPL-3.0) and only talks Bluetooth to your trainer and devices.</p>
+    </details>
+  </section>
+
+  <footer>
+    <p>Useful? A <a href="https://github.com/antomanc/TrainerBridge">star on GitHub</a> helps other riders find it.</p>
+    <p>GPL-3.0 © 2026 Antonio Mancini. TrainerBridge is an independent project, not affiliated with or endorsed by Garmin, Decathlon, Van Rysel, Zwift or MyWhoosh.</p>
+  </footer>
+</div>
+<script>
+fetch("firmware/manifest.json", { cache: "no-store" })
+  .then(r => (r.ok ? r.json() : Promise.reject()))
+  .then(m => {
+    document.getElementById("installer").setAttribute("manifest", "firmware/manifest.json");
+    document.getElementById("version").textContent = "Firmware " + m.version + " for classic ESP32. Flashing erases the board.";
+    document.getElementById("install-ready").hidden = false;
+    document.getElementById("install-pending").hidden = true;
+  })
+  .catch(() => {});
+</script>
+</body>
+</html>
