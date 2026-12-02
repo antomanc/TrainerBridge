@@ -8,7 +8,7 @@ ESP32_INDEX := https://espressif.github.io/arduino-esp32/package_esp32_index.jso
 NIMBLE_FLAGS := -DCONFIG_BT_NIMBLE_MSYS1_BLOCK_COUNT=32
 BUILD_PROPS := --build-property "compiler.c.extra_flags=$(NIMBLE_FLAGS)" --build-property "compiler.cpp.extra_flags=$(NIMBLE_FLAGS)"
 
-.PHONY: check test sanitize deps compile upload monitor log
+.PHONY: check test sanitize deps compile firmware upload monitor log
 
 check: sanitize compile ## Host tests with sanitizers, then the real firmware build
 
@@ -25,6 +25,14 @@ deps: ## Install the pinned ESP32 core and NimBLE-Arduino
 
 compile: ## Build the firmware with all warnings
 	arduino-cli compile --warnings all $(BUILD_PROPS) --fqbn $(FQBN) TrainerBridge
+
+BOARD = $(lastword $(subst :, ,$(FQBN)))
+
+firmware: ## Build dist/trainerbridge-<board>.bin, one file to flash at offset 0
+	arduino-cli compile --warnings all $(BUILD_PROPS) --fqbn $(FQBN) --output-dir build/$(BOARD) TrainerBridge
+	@mkdir -p dist
+	cp build/$(BOARD)/TrainerBridge.ino.merged.bin dist/trainerbridge-$(BOARD).bin
+	@echo "dist/trainerbridge-$(BOARD).bin"
 
 upload: compile ## Build and flash (PORT=/dev/ttyUSB0)
 	arduino-cli upload --port $(PORT) --fqbn $(FQBN) TrainerBridge
