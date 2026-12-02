@@ -5,6 +5,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-02
+
+First release with a ready-to-flash binary and the web installer. Tested on a classic ESP32
+DevKit with a Van Rysel D100, a Garmin Forerunner 970, Zwift and MyWhoosh.
+
 ### Added
 - Release workflow: pushing a `v*` tag builds a single flashable `trainerbridge-esp32.bin`
   (`make firmware`) and publishes it as a GitHub release; 0.x tags are pre-releases.
