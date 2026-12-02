@@ -19,10 +19,34 @@ Real trainer (FTMS 0x1826)
         └── CPS  (0x1818) ──► Garmin power meter
 ```
 
-The ESP32 scans for the trainer (by MAC, then by name, otherwise the first FTMS device),
-subscribes to its Indoor Bike Data and Control Point, and takes control of it. It then
-advertises its own three services. Advertising pauses at two connected clients and resumes
-when one leaves.
+The ESP32 scans for the trainer, subscribes to its Indoor Bike Data and Control Point, and
+takes control of it. It then advertises its own three services. Advertising pauses at two
+connected clients and resumes when one leaves.
+
+## Choosing the trainer
+
+1. **Saved MAC** (`trainer_mac`): connect only to that trainer, as soon as it is seen.
+2. **Name filter** (`trainer_name`): connect to the first trainer whose name contains it.
+3. **Automatic**: scan for the full 8 s, keep the FTMS advertiser with the strongest signal,
+   connect to it at the end of the scan and, once connected, save its MAC as `trainer_mac`.
+   From then on the bridge behaves as in 1, so a closer trainer switched on later (a
+   neighbour's, a gym's) is ignored.
+
+Other TrainerBridges also advertise FTMS. Each bridge adds manufacturer data `0xFFFF "TB"` to
+its advertising and ignores devices that carry it (or whose name starts with
+`TrainerBridge`), so two bridges never pick each other.
+
+Holding the BOOT button (GPIO 0, GPIO 9 on C3) for 3 s, or the serial command `forget`,
+removes the saved MAC and name filter, drops the trainer link and goes back to 3. The LED
+blinks fast for 1.5 s to confirm.
+
+## Settings
+
+Settings live in NVS (namespace `trainerbridge`). At boot each one starts from its `Config.h`
+default and is replaced by the saved value, if any. The serial console (`config`,
+`set <key> <value>`, `reset`) and the web page, which talks to the same console over Web
+Serial, are the only writers besides the automatic trainer choice. `name`, `virtual_speed` and
+`speed_sensor` shape the GATT services and advertising, so they apply after a reboot.
 
 ## Bluetooth services
 
@@ -118,7 +142,9 @@ TrainerBridge/
 ├── FtmsConstants.h            UUIDs, opcodes and flags
 ├── PowerFilter.h/.cpp         Power smoothing, scaling and stale watchdog
 ├── CommandQueue.h/.cpp        Critical-section-protected coalescing command queue
-├── TrainerMatcher.h/.cpp      Trainer MAC/name matching (with boot self-check)
+├── TrainerMatcher.h/.cpp      Trainer choice: saved MAC, name, closest FTMS; bridge marker
+├── Settings.h/.cpp            Runtime settings in NVS, validated, Config.h defaults
+├── LongPress.h                BOOT button hold detection
 ├── VirtualSpeedModel.h/.cpp   Speed/distance model and CSC wheel event timing
 └── StatusLed.h/.cpp           Non-blocking status LED
 tests/

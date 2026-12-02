@@ -32,6 +32,10 @@ public:
   float getDistanceKm() const;
   uint32_t getDistanceMeters() const;
 
+  // Rider + bike mass and wheel circumference; Config.h values until set.
+  static void configure(float totalMassKg, float wheelM);
+  static float wheelCircumferenceM() { return s_wheelCircumferenceM; }
+
   // Solves flat-road steady-state speed using aerodynamic and rolling resistance formula.
   static float solveSteadyStateSpeed(int16_t watts);
 
@@ -39,6 +43,9 @@ public:
   static bool selfCheck();
 
 private:
+  static float s_totalMassKg;
+  static float s_wheelCircumferenceM;
+
   float _speedMps;
   uint32_t _cumulativeRevs;
   unsigned long _lastEventMs;

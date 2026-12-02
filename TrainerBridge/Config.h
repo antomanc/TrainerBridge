@@ -10,16 +10,35 @@
 // Keep this 0 for stability. Set 1 only while debugging.
 #define DEBUG_LOG 0
 
-static constexpr char DEVICE_NAME[] = "TrainerBridge";
+// Everything in this section is a factory default. The settings marked [runtime] can be
+// changed without recompiling (serial console `set`, or the web page) and are saved on the
+// ESP32; a saved value wins over the one here. `reset` goes back to these defaults.
 
-// Trainer selection priority:
-// 1. TARGET_MAC, when non-empty (exact, case-insensitive match)
-// 2. TARGET_NAME_CONTAINS, when non-empty (substring, case-insensitive match)
-// 3. Otherwise, the first device advertising the FTMS service
-// RYSEL intentionally tolerates common advertised variants such as
-// VANRYSEL, VAN RYSEL, and VARYSEL while remaining trainer-specific.
-static constexpr char TARGET_NAME_CONTAINS[] = "RYSEL";
+// [runtime: name] Bluetooth name apps and Garmin see. With DEVICE_NAME_ADD_SUFFIX the last
+// four hex digits of the ESP32's Bluetooth MAC are appended ("TrainerBridge-A1B2"), so two
+// bridges in the same room can be told apart.
+static constexpr char DEVICE_NAME[] = "TrainerBridge";
+static constexpr bool DEVICE_NAME_ADD_SUFFIX = true;
+
+// Trainer selection:
+// 1. [runtime: trainer_mac] When set, connect only to this trainer MAC.
+// 2. [runtime: trainer_name] When set, connect to the first trainer whose Bluetooth name
+//    contains this text (case-insensitive), e.g. "RYSEL".
+// 3. Otherwise (plug and play): scan, pick the FTMS trainer with the strongest signal
+//    (the closest one), ignoring other TrainerBridges, and remember its MAC as trainer_mac.
+//    Hold the BOOT button for BOOT_BUTTON_HOLD_MS, or send `forget`, to pick again.
+static constexpr char TARGET_NAME_CONTAINS[] = "";
 static constexpr char TARGET_MAC[] = "";
+
+// BOOT button: held this long, the bridge forgets its trainer and searches again.
+// GPIO 0 on ESP32 / ESP32-S3 DevKits, GPIO 9 on ESP32-C3. Pressed = LOW.
+static constexpr bool ENABLE_BOOT_BUTTON = true;
+#if defined(CONFIG_IDF_TARGET_ESP32C3)
+static constexpr int8_t BOOT_BUTTON_PIN = 9;
+#else
+static constexpr int8_t BOOT_BUTTON_PIN = 0;
+#endif
+static constexpr unsigned long BOOT_BUTTON_HOLD_MS = 3000;
 
 // =====================================================
 // HARDWARE / STATUS LED
@@ -44,7 +63,7 @@ static constexpr bool STATUS_LED_ACTIVE_HIGH = true;
 // When false: stays OFF until the real trainer is connected.
 static constexpr bool STATUS_LED_BLINK_WHILE_SCANNING = true;
 
-// Measured-power calibration. 1.00 leaves the trainer watts unchanged.
+// [runtime: power_scale] Measured-power calibration. 1.00 leaves the trainer watts unchanged.
 static constexpr float DEFAULT_POWER_SCALE = 1.00f;
 
 // Small display smoothing for real trainer watts.
@@ -57,14 +76,14 @@ static constexpr unsigned long POWER_STALE_TIMEOUT_MS = 3000;
 // VIRTUAL SPEED & DISTANCE MODEL
 // =====================================================
 
-static constexpr bool ENABLE_VIRTUAL_SPEED = true;
-static constexpr bool ENABLE_CSC_SERVICE = true;                // Broadcast standard BLE Speed Sensor (0x1816) for Garmin
-static constexpr float VIRTUAL_TOTAL_MASS_KG = 85.0f;           // Rider (75 kg) + Bike (10 kg)
+static constexpr bool ENABLE_VIRTUAL_SPEED = true;                // [runtime: virtual_speed]
+static constexpr bool ENABLE_CSC_SERVICE = true;                // [runtime: speed_sensor] Broadcast standard BLE Speed Sensor (0x1816) for Garmin
+static constexpr float VIRTUAL_TOTAL_MASS_KG = 85.0f;           // [runtime: mass_kg] Rider (75 kg) + Bike (10 kg)
 static constexpr float VIRTUAL_CRR = 0.004f;                    // Rolling resistance coefficient
 static constexpr float VIRTUAL_CDA = 0.32f;                     // Aerodynamic drag area (m^2)
 static constexpr float VIRTUAL_AIR_DENSITY_KG_M3 = 1.225f;      // Sea-level air density
 static constexpr float VIRTUAL_DRIVETRAIN_EFFICIENCY = 0.98f;   // 98% efficiency
-static constexpr float VIRTUAL_WHEEL_CIRCUMFERENCE_M = 2.096f;  // Standard 700x25c wheel circumference
+static constexpr float VIRTUAL_WHEEL_CIRCUMFERENCE_M = 2.096f;  // [runtime: wheel_mm] Standard 700x25c wheel circumference
 static constexpr float VIRTUAL_COASTING_DECEL_RATE = 1.5f;      // Flywheel coasting deceleration (m/s^2)
 
 // =====================================================

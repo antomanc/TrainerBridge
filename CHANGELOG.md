@@ -5,6 +5,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Plug and play: with nothing configured, the bridge picks the closest Bluetooth FTMS trainer
+  (strongest signal over a full scan, other TrainerBridges ignored) and remembers its MAC.
+  Holding the BOOT button for 3 s (or `forget`) clears it and picks again; the LED blinks fast.
+- Settings saved on the ESP32 (NVS), changeable without recompiling from the serial console
+  (`config`, `set <key> <value>`, `forget`, `reset`, `reboot`) or the web page (Web Serial):
+  trainer MAC or name, Bluetooth name, power scale, rider + bike mass, wheel circumference,
+  virtual speed, speed sensor. A saved value wins over `Config.h`.
+- Every TrainerBridge advertises a marker (manufacturer data `0xFFFF "TB"`) so bridges never
+  connect to each other.
+
+### Changed
+- The default Bluetooth name is `TrainerBridge-XXXX` (last digits of the ESP32's MAC), so two
+  bridges can be told apart. **Re-pair your Garmin and apps once after updating.**
+- `TARGET_NAME_CONTAINS` defaults to empty: the D100 is found by the automatic mode instead
+  of by name.
+
 ## [0.1.0] - 2026-12-02
 
 First release with a ready-to-flash binary and the web installer. Tested on a classic ESP32

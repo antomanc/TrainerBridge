@@ -10,6 +10,6 @@ if [[ "${SANITIZE:-0}" == 1 ]]; then
 fi
 "${CXX:-g++}" "${flags[@]}" \
   -Itests/stubs -ITrainerBridge tests/firmware_test.cpp \
-  TrainerBridge/{CommandQueue,PowerFilter,TrainerMatcher,VirtualSpeedModel,StatusLed}.cpp \
+  TrainerBridge/{CommandQueue,PowerFilter,TrainerMatcher,VirtualSpeedModel,StatusLed,Settings}.cpp \
   -o "$build_dir/firmware_test"
 "$build_dir/firmware_test"

@@ -6,14 +6,18 @@
 #include <string>
 #include <cstdlib>
 #include <cmath>
+#include <strings.h>
+#include <cstdio>
 inline unsigned long testNow = 0;
 inline unsigned long millis() { return testNow; }
 inline void delay(unsigned long ms) { testNow += ms; }
 inline unsigned restartCalls = 0;
 inline void esp_restart() { ++restartCalls; }
-constexpr int OUTPUT=1, HIGH=1, LOW=0, HEX=16;
+constexpr int OUTPUT=1, INPUT_PULLUP=5, HIGH=1, LOW=0, HEX=16;
 inline void pinMode(int, int) {}
 inline void digitalWrite(int, int) {}
+inline int bootButtonLevel = HIGH; // GPIO 0, pulled up: HIGH = released
+inline int digitalRead(int) { return bootButtonLevel; }
 class String {
   std::string s;
 public:

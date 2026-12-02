@@ -22,7 +22,7 @@
  *   - FTMS Control Point 0x2AD9
  *
  * Architecture:
- *   - Modular components: FtmsConstants, PowerFilter, CommandQueue, TrainerMatcher, VirtualSpeedModel, StatusLed
+ *   - Modular components: FtmsConstants, PowerFilter, CommandQueue, TrainerMatcher, VirtualSpeedModel, StatusLed, Settings
  *   - Physics-based flat-terrain aerodynamic and rolling resistance model
  *   - Standard 1/1024s CSC wheel event timing for Garmin Edge/watches
  *   - Flywheel coasting deceleration for realistic momentum
@@ -44,6 +44,9 @@
 #include "TrainerMatcher.h"
 #include "VirtualSpeedModel.h"
 #include "StatusLed.h"
+#include "Settings.h"
+#include "LongPress.h"
+#include <esp_mac.h>
 
 // =====================================================
 // LOGGING MACROS
@@ -87,6 +90,29 @@ static PowerFilter powerFilter(
 static CommandQueue commandQueue;
 static VirtualSpeedModel virtualSpeedModel;
 static StatusLed statusLed;
+static SettingsStore settings;
+static LongPress bootButton(BOOT_BUTTON_HOLD_MS);
+
+// Fixed at boot from settings (changing them needs a reboot: they shape the GATT services).
+static bool cfgVirtualSpeed = ENABLE_VIRTUAL_SPEED;
+static bool cfgSpeedSensor = ENABLE_CSC_SERVICE;
+static char deviceName[24] = "";
+
+// Trainer selection. The scan callbacks (NimBLE host task) read the target under
+// settingsMux; loop() changes it under the same lock and does NVS writes outside it.
+static portMUX_TYPE settingsMux = portMUX_INITIALIZER_UNLOCKED;
+static char targetMac[18] = "";
+static char targetName[33] = "";
+
+// Automatic mode: strongest FTMS advertiser seen in the current scan. Written only by
+// the scan callbacks, reset by loop() before a scan starts.
+static bool haveCandidate = false;
+static int bestCandidateRssi = -128;
+static NimBLEAddress bestCandidateAddress;
+static char bestCandidateName[33] = "";
+// Set when the trainer being connected was picked automatically: remember it once connected.
+static volatile bool learnOnConnect = false;
+static char matchedTrainerName[33] = "";
 
 // Real trainer client state
 static volatile bool realConnected = false;
@@ -334,7 +360,7 @@ static void notifyGarminCyclingPower(int16_t watts)
 {
   if (virtualCpsMeasurementChr == nullptr) return;
 
-  if (ENABLE_VIRTUAL_SPEED)
+  if (cfgVirtualSpeed)
   {
     // Cycling Power Measurement (0x2A63):
     // Flags 0x0010 = Instantaneous Power + Wheel Revolution Data
@@ -360,7 +386,7 @@ static void notifyGarminCyclingPower(int16_t watts)
 
 static void notifyGarminCyclingSpeed()
 {
-  if (virtualCscMeasurementChr == nullptr || !ENABLE_CSC_SERVICE || !ENABLE_VIRTUAL_SPEED) return;
+  if (virtualCscMeasurementChr == nullptr || !cfgSpeedSensor || !cfgVirtualSpeed) return;
 
   // CSC Measurement (0x2A5B): 7 bytes
   // Byte 0: Flags (0x01 = Wheel Revolution Data Present)
@@ -378,7 +404,7 @@ static void notifyAppIndoorBikeData(int16_t watts, bool hasCadence = false, uint
 {
   if (virtualIndoorBikeDataChr == nullptr) return;
 
-  if (ENABLE_VIRTUAL_SPEED)
+  if (cfgVirtualSpeed)
   {
     uint16_t speed001Kmh = (uint16_t)(virtualSpeedModel.getSpeedKmh() * 100.0f + 0.5f);
     uint32_t distM = virtualSpeedModel.getDistanceMeters();
@@ -687,7 +713,7 @@ static void realIndoorBikeDataCallback(
 
   portENTER_CRITICAL(&telemetryMux);
   filteredWatts = powerFilter.update(rawPower, now);
-  if (ENABLE_VIRTUAL_SPEED)
+  if (cfgVirtualSpeed)
   {
     virtualSpeedModel.update(filteredWatts, now);
   }
@@ -1338,15 +1364,34 @@ class RealScanCallbacks : public NimBLEScanCallbacks
       advertisedDevice->haveServiceUUID() &&
       advertisedDevice->isAdvertisingService(UUID_FTMS_SERVICE);
 
-    bool matchesTarget = TrainerMatcher::matches(
-      name,
-      address,
-      matchByUUID,
-      TARGET_NAME_CONTAINS,
-      TARGET_MAC
-    );
+    std::string mfr = advertisedDevice->haveManufacturerData() ? advertisedDevice->getManufacturerData() : std::string();
+    bool isBridge = TrainerMatcher::isBridgeAdvert(
+      name, reinterpret_cast<const uint8_t *>(mfr.data()), mfr.size());
 
-    if (matchesTarget)
+    char mac[sizeof(targetMac)];
+    char nameFilter[sizeof(targetName)];
+    portENTER_CRITICAL(&settingsMux);
+    memcpy(mac, targetMac, sizeof(mac));
+    memcpy(nameFilter, targetName, sizeof(nameFilter));
+    portEXIT_CRITICAL(&settingsMux);
+
+    TrainerMatch match = TrainerMatcher::classify(name, address, matchByUUID, isBridge, nameFilter, mac);
+
+    if (match == TrainerMatch::CANDIDATE)
+    {
+      // Automatic mode: keep the closest trainer; the choice is made when the scan ends.
+      int rssi = advertisedDevice->getRSSI();
+      if (!haveCandidate || rssi > bestCandidateRssi)
+      {
+        haveCandidate = true;
+        bestCandidateRssi = rssi;
+        bestCandidateAddress = advertisedDevice->getAddress();
+        snprintf(bestCandidateName, sizeof(bestCandidateName), "%s", name.length() ? advertisedDevice->getName().c_str() : "(no name)");
+      }
+      return;
+    }
+
+    if (match == TrainerMatch::CONNECT)
     {
       LOGLN("TRAINER TARGET TROVATO");
 
@@ -1362,6 +1407,8 @@ class RealScanCallbacks : public NimBLEScanCallbacks
 
       // Copy address by value (eliminates heap allocation & leaks)
       realTrainerAddress = advertisedDevice->getAddress();
+      snprintf(matchedTrainerName, sizeof(matchedTrainerName), "%s", name.length() ? advertisedDevice->getName().c_str() : "(no name)");
+      learnOnConnect = false;
       doConnectReal = true;
     }
   }
@@ -1374,6 +1421,17 @@ class RealScanCallbacks : public NimBLEScanCallbacks
     LOG(results.getCount());
     LOG(" reason=");
     LOGLN(reason);
+
+    if (!realConnected && !doConnectReal && haveCandidate)
+    {
+      EVT("[TRAINER] Closest trainer: %s %s (RSSI %d)", bestCandidateName,
+          bestCandidateAddress.toString().c_str(), bestCandidateRssi);
+      realTrainerAddress = bestCandidateAddress;
+      memcpy(matchedTrainerName, bestCandidateName, sizeof(matchedTrainerName));
+      learnOnConnect = true;
+      doConnectReal = true;
+      return;
+    }
 
     if (!realConnected && !doConnectReal)
     {
@@ -1441,7 +1499,7 @@ static void setupCyclingPowerService()
   virtualCpsSensorLocationChr->setValue(sensorLocation, sizeof(sensorLocation));
 
   // Initial measurement: instantaneous power 0, wheel revolutions 0
-  if (ENABLE_VIRTUAL_SPEED)
+  if (cfgVirtualSpeed)
   {
     uint8_t cpInitial[10] = {0};
     writeU16(cpInitial, 0, 0x0010); // flags: Wheel Revolution Data present
@@ -1529,7 +1587,7 @@ static void setupFitnessMachineService()
 
   // Fitness Machine Feature: 8 bytes
   uint32_t machineFeatures = 0x00004082; // Cadence + Power + Resistance supported
-  if (ENABLE_VIRTUAL_SPEED)
+  if (cfgVirtualSpeed)
   {
     machineFeatures |= 0x00000004; // Bit 2: Total Distance Supported
   }
@@ -1563,7 +1621,7 @@ static void setupFitnessMachineService()
   virtualSupportedResistanceRangeChr->setValue(resistanceRange, sizeof(resistanceRange));
 
   // Initial Indoor Bike Data
-  if (ENABLE_VIRTUAL_SPEED)
+  if (cfgVirtualSpeed)
   {
     uint8_t indoorInitial[9] = {0};
     writeU16(indoorInitial, 0, FTMS_IBD_FLAG_TOTAL_DISTANCE | FTMS_IBD_FLAG_INST_POWER);
@@ -1594,7 +1652,7 @@ static void setupProxyServer()
 
   setupDeviceInformationService();
   setupCyclingPowerService();
-  if (ENABLE_CSC_SERVICE)
+  if (cfgSpeedSensor)
   {
     setupCyclingSpeedAndCadenceService();
   }
@@ -1605,15 +1663,18 @@ static void setupProxyServer()
   // Enable scan response before setting name so the local name goes to scan response,
   // ensuring that all 3 service UUIDs fit into the primary 31-byte advertising packet.
   adv->enableScanResponse(true);
-  adv->setName(DEVICE_NAME);
+  adv->setName(deviceName);
   adv->setAppearance(0x0480); // Generic Cycling
 
   adv->addServiceUUID(UUID_FTMS_SERVICE);
   adv->addServiceUUID(UUID_CPS_SERVICE);
-  if (ENABLE_CSC_SERVICE)
+  if (cfgSpeedSensor)
   {
     adv->addServiceUUID(UUID_CSC_SERVICE);
   }
+
+  // Lets other TrainerBridges recognise this one and never pick it as their trainer.
+  adv->setManufacturerData(TrainerMatcher::BRIDGE_MFR_DATA, sizeof(TrainerMatcher::BRIDGE_MFR_DATA));
 
   // FTMS service data for app discovery
   uint8_t ftmsServiceData[3] = {0x01, 0x20, 0x00};
@@ -1762,6 +1823,75 @@ static void processQueuedCommands()
 }
 
 // =====================================================
+// RUNTIME SETTINGS
+// =====================================================
+
+// Copies the trainer target from settings to what the scan callbacks read.
+static void syncTargetFromSettings()
+{
+  const BridgeSettings &c = settings.get();
+  portENTER_CRITICAL(&settingsMux);
+  memcpy(targetMac, c.trainerMac, sizeof(targetMac));
+  memcpy(targetName, c.trainerName, sizeof(targetName));
+  portEXIT_CRITICAL(&settingsMux);
+}
+
+// Settings that take effect without a reboot.
+static void applyLiveSettings()
+{
+  const BridgeSettings &c = settings.get();
+  powerFilter.setScale(c.powerScale);
+  VirtualSpeedModel::configure(c.massKg, c.wheelMm / 1000.0f);
+}
+
+static void applySettingsAtBoot()
+{
+  settings.load();
+  const BridgeSettings &c = settings.get();
+  cfgVirtualSpeed = c.virtualSpeed;
+  cfgSpeedSensor = c.speedSensor;
+  syncTargetFromSettings();
+  applyLiveSettings();
+
+  if (c.deviceName[0] != '\0')
+  {
+    snprintf(deviceName, sizeof(deviceName), "%s", c.deviceName);
+  }
+  else if (DEVICE_NAME_ADD_SUFFIX)
+  {
+    uint8_t mac[6] = {0};
+    esp_read_mac(mac, ESP_MAC_BT);
+    snprintf(deviceName, sizeof(deviceName), "%.18s-%02X%02X", DEVICE_NAME, mac[4], mac[5]);
+  }
+  else
+  {
+    snprintf(deviceName, sizeof(deviceName), "%s", DEVICE_NAME);
+  }
+
+  Serial.print("Trainer: ");
+  if (c.trainerMac[0] != '\0') Serial.printf("MAC %s%s\n", c.trainerMac, settings.isSaved("trainer_mac") ? " (saved)" : "");
+  else if (c.trainerName[0] != '\0') Serial.printf("name contains \"%s\"\n", c.trainerName);
+  else Serial.println("automatic (closest FTMS trainer)");
+}
+
+// Saves the automatically chosen trainer so the bridge never switches to another one.
+static void rememberTrainer(const char *mac)
+{
+  settings.learnTrainer(mac);
+  syncTargetFromSettings();
+  EVT("[TRAINER] Remembered %s (hold BOOT %lus or send 'forget' to change)", mac, BOOT_BUTTON_HOLD_MS / 1000);
+}
+
+static void forgetTrainer(const char *why)
+{
+  settings.forgetTrainer();
+  syncTargetFromSettings();
+  statusLed.confirm(1500);
+  EVT("[TRAINER] %s: trainer forgotten, searching for the closest one", why);
+  forceTrainerReconnect("Trainer forgotten");
+}
+
+// =====================================================
 // SERIAL STATUS & NON-BLOCKING CLI
 // =====================================================
 
@@ -1780,21 +1910,27 @@ static void printStatus()
   Serial.println(proxyServer ? proxyServer->getConnectedCount() : 0);
 
   Serial.print("trainerMatch: ");
-  if (strlen(TARGET_MAC) > 0)
+  if (settings.get().trainerMac[0] != '\0')
   {
     Serial.print("MAC equals ");
-    Serial.println(TARGET_MAC);
+    Serial.println(settings.get().trainerMac);
   }
-  else if (strlen(TARGET_NAME_CONTAINS) > 0)
+  else if (settings.get().trainerName[0] != '\0')
   {
     Serial.print("name contains \"");
-    Serial.print(TARGET_NAME_CONTAINS);
+    Serial.print(settings.get().trainerName);
     Serial.println("\" (case-insensitive)");
   }
   else
   {
-    Serial.println("first FTMS advertiser");
+    Serial.println("automatic (closest FTMS trainer)");
   }
+
+  Serial.print("trainer: ");
+  Serial.println(realConnected ? matchedTrainerName : "(not connected)");
+
+  Serial.print("bluetoothName: ");
+  Serial.println(deviceName);
 
   Serial.print("realPowerW: ");
   Serial.println(powerFilter.getLastRaw());
@@ -1855,35 +1991,139 @@ static void printStatus()
   Serial.println();
 }
 
+static const char *onOff(bool v) { return v ? "on" : "off"; }
+
+// Machine-readable settings dump, parsed by the web page. One key=value per line.
+static void printConfig()
+{
+  const BridgeSettings &c = settings.get();
+  Serial.println("CONFIG BEGIN");
+  Serial.printf("device_name=%s\n", deviceName);
+  Serial.printf("name=%s\n", c.deviceName);
+  Serial.printf("trainer_mac=%s\n", c.trainerMac);
+  Serial.printf("trainer_mac_pinned=%s\n", c.trainerPinned ? "yes" : "no");
+  Serial.printf("trainer_name=%s\n", c.trainerName);
+  Serial.printf("trainer_connected=%s\n", realConnected ? "yes" : "no");
+  Serial.printf("trainer_current=%s\n", realConnected ? matchedTrainerName : "");
+  Serial.printf("power_scale=%.2f\n", (double)c.powerScale);
+  Serial.printf("mass_kg=%.1f\n", (double)c.massKg);
+  Serial.printf("wheel_mm=%u\n", (unsigned)c.wheelMm);
+  Serial.printf("virtual_speed=%s\n", onOff(c.virtualSpeed));
+  Serial.printf("speed_sensor=%s\n", onOff(c.speedSensor));
+  Serial.println("CONFIG END");
+}
+
+static void printHelp()
+{
+  Serial.println("Commands:");
+  Serial.println("  status                 live connection and power state");
+  Serial.println("  config                 saved settings");
+  Serial.println("  set <key> <value>      save a setting (empty value = factory default)");
+  Serial.println("      keys: trainer_mac, trainer_name, name, power_scale, mass_kg,");
+  Serial.println("            wheel_mm, virtual_speed, speed_sensor");
+  Serial.println("  forget                 forget the trainer and pick the closest one again");
+  Serial.println("  reset                  erase all saved settings and reboot");
+  Serial.println("  reboot                 restart the bridge");
+  Serial.println("  scale 1.05             power calibration until reboot (testing)");
+  Serial.println("  p 200                  send an ERG target to the trainer (testing)");
+  Serial.println("  adv / noadv            start or stop advertising");
+}
+
 static void executeSerialCommand(const char *rawCmd)
 {
-  String cmd = String(rawCmd);
-  cmd.trim();
-  cmd.toLowerCase();
+  // Split into a lowercase keyword and the rest, whose case is kept (names, MACs).
+  char line[sizeof(serialRxBuf)];
+  snprintf(line, sizeof(line), "%s", rawCmd);
+  char *p = line;
+  while (*p == ' ' || *p == '\t') p++;
+  char *end = p + strlen(p);
+  while (end > p && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r')) *--end = '\0';
+  if (*p == '\0') return;
 
-  if (cmd.length() == 0) return;
+  char *args = p;
+  while (*args != '\0' && *args != ' ' && *args != '\t') args++;
+  if (*args != '\0') *args++ = '\0';
+  while (*args == ' ' || *args == '\t') args++;
+  for (char *k = p; *k != '\0'; k++) *k = (char)tolower((unsigned char)*k);
+  const char *cmd = p;
 
-  if (cmd == "status")
+  if (!strcmp(cmd, "status"))
   {
     printStatus();
   }
-  else if (cmd == "adv")
+  else if (!strcmp(cmd, "config"))
+  {
+    printConfig();
+  }
+  else if (!strcmp(cmd, "set"))
+  {
+    char *key = args;
+    char *value = key;
+    while (*value != '\0' && *value != ' ' && *value != '\t') value++;
+    if (*value != '\0') *value++ = '\0';
+    while (*value == ' ' || *value == '\t') value++;
+    for (char *k = key; *k != '\0'; k++) *k = (char)tolower((unsigned char)*k);
+
+    SetResult result = settings.set(key, value);
+    if (result == SetResult::UNKNOWN_KEY)
+    {
+      Serial.printf("ERR unknown key '%s'\n", key);
+    }
+    else if (result == SetResult::INVALID_VALUE)
+    {
+      Serial.printf("ERR invalid value for %s\n", key);
+    }
+    else
+    {
+      Serial.printf("OK %s\n", key);
+      if (result == SetResult::OK_REBOOT)
+      {
+        Serial.println("REBOOT NEEDED");
+      }
+      else if (!strcmp(key, "trainer_mac") || !strcmp(key, "trainer_name"))
+      {
+        syncTargetFromSettings();
+        forceTrainerReconnect("Trainer setting changed");
+      }
+      else
+      {
+        applyLiveSettings();
+      }
+    }
+  }
+  else if (!strcmp(cmd, "forget"))
+  {
+    forgetTrainer("Serial command");
+    Serial.println("OK forget");
+  }
+  else if (!strcmp(cmd, "reset"))
+  {
+    settings.resetAll();
+    Serial.println("OK reset, rebooting");
+    Serial.flush();
+    esp_restart();
+  }
+  else if (!strcmp(cmd, "reboot"))
+  {
+    Serial.println("OK rebooting");
+    Serial.flush();
+    esp_restart();
+  }
+  else if (!strcmp(cmd, "adv"))
   {
     startProxyAdvertising();
   }
-  else if (cmd == "noadv")
+  else if (!strcmp(cmd, "noadv"))
   {
     stopProxyAdvertising();
   }
-  else if (cmd.startsWith("scale"))
+  else if (!strcmp(cmd, "scale"))
   {
-    String numStr = cmd.substring(5);
-    numStr.trim();
-    float s = numStr.toFloat();
+    float sc = strtof(args, nullptr);
 
-    if (s >= 0.1f && s <= 5.0f)
+    if (sc >= 0.1f && sc <= 5.0f)
     {
-      powerFilter.setScale(s);
+      powerFilter.setScale(sc);
       Serial.print("powerScale=");
       Serial.println(powerFilter.getScale(), 2);
     }
@@ -1892,11 +2132,9 @@ static void executeSerialCommand(const char *rawCmd)
       Serial.println("Invalid scale (0.1 - 5.0)");
     }
   }
-  else if (cmd.startsWith("p"))
+  else if (!strcmp(cmd, "p"))
   {
-    String wattsStr = cmd.substring(1);
-    wattsStr.trim();
-    int watts = wattsStr.toInt();
+    int watts = atoi(args);
 
     if (watts > 0 && watts <= POWER_MAX_W && realConnected && realControlPointChr != nullptr)
     {
@@ -1911,7 +2149,7 @@ static void executeSerialCommand(const char *rawCmd)
   }
   else
   {
-    Serial.println("Comandi: status, adv, noadv, scale 1.28, p 150");
+    printHelp();
   }
 }
 
@@ -1973,7 +2211,19 @@ void setup()
   Serial.print("Trainer matcher self-check: ");
   Serial.println(TrainerMatcher::selfCheck() ? "OK" : "FAILED");
 
-  NimBLEDevice::init(DEVICE_NAME);
+  Serial.print("Settings self-check: ");
+  Serial.println(SettingsStore::selfCheck() ? "OK" : "FAILED");
+
+  applySettingsAtBoot();
+  Serial.print("Bluetooth name: ");
+  Serial.println(deviceName);
+
+  if (ENABLE_BOOT_BUTTON && BOOT_BUTTON_PIN >= 0)
+  {
+    pinMode(BOOT_BUTTON_PIN, INPUT_PULLUP);
+  }
+
+  NimBLEDevice::init(deviceName);
 
   // Set transmission power to P9 (+9 dBm): maximum range and link robustness
   NimBLEDevice::setPower(ESP_PWR_LVL_P9);
@@ -1995,6 +2245,12 @@ void loop()
 
   handleSerialNonBlocking();
 
+  if (ENABLE_BOOT_BUTTON && BOOT_BUTTON_PIN >= 0 &&
+      bootButton.update(digitalRead(BOOT_BUTTON_PIN) == LOW, millis()))
+  {
+    forgetTrainer("BOOT button held");
+  }
+
   // Process queued app commands outside BLE callback
   processQueuedCommands();
 
@@ -2006,6 +2262,11 @@ void loop()
     if (connectToRealTrainer())
     {
       Serial.println("Trainer reale connesso. Proxy visibile a Garmin/Zwift/MyWhoosh.");
+      if (learnOnConnect)
+      {
+        learnOnConnect = false;
+        rememberTrainer(realTrainerAddress.toString().c_str());
+      }
     }
     else
     {
@@ -2030,6 +2291,9 @@ void loop()
 
     NimBLEScan *scan = NimBLEDevice::getScan();
     scan->clearResults();
+
+    haveCandidate = false;
+    bestCandidateRssi = -128;
 
     scanning = true;
     doScan = false;

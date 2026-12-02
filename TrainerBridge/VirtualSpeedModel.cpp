@@ -1,5 +1,14 @@
 #include "VirtualSpeedModel.h"
 
+float VirtualSpeedModel::s_totalMassKg = VIRTUAL_TOTAL_MASS_KG;
+float VirtualSpeedModel::s_wheelCircumferenceM = VIRTUAL_WHEEL_CIRCUMFERENCE_M;
+
+void VirtualSpeedModel::configure(float totalMassKg, float wheelM)
+{
+  if (totalMassKg > 0.0f) s_totalMassKg = totalMassKg;
+  if (wheelM > 0.0f) s_wheelCircumferenceM = wheelM;
+}
+
 VirtualSpeedModel::VirtualSpeedModel()
   : _speedMps(0.0f),
     _cumulativeRevs(0),
@@ -14,7 +23,7 @@ float VirtualSpeedModel::solveSteadyStateSpeed(int16_t watts)
   if (watts <= 0) return 0.0f;
 
   const float aeroFactor = 0.5f * VIRTUAL_AIR_DENSITY_KG_M3 * VIRTUAL_CDA;
-  const float rollingForce = VIRTUAL_CRR * VIRTUAL_TOTAL_MASS_KG * 9.80665f;
+  const float rollingForce = VIRTUAL_CRR * s_totalMassKg * 9.80665f;
   const float wheelPower = (float)watts * VIRTUAL_DRIVETRAIN_EFFICIENCY;
 
   // Initial estimate
@@ -83,7 +92,7 @@ void VirtualSpeedModel::update(int16_t watts, unsigned long nowMs)
 
   // Integrate wheel revolutions
   float deltaDist = _speedMps * dt;
-  float deltaRevs = deltaDist / VIRTUAL_WHEEL_CIRCUMFERENCE_M;
+  float deltaRevs = deltaDist / s_wheelCircumferenceM;
   _wheelRemainder += deltaRevs;
 
   uint32_t completedRevs = (uint32_t)_wheelRemainder;
@@ -94,7 +103,7 @@ void VirtualSpeedModel::update(int16_t watts, unsigned long nowMs)
 
     // Calculate the precise millisecond timestamp when the last whole revolution boundary was crossed
     float timeFractionAfterLastRev = (_speedMps > 0.0f) ?
-      (_wheelRemainder / (_speedMps / VIRTUAL_WHEEL_CIRCUMFERENCE_M)) : 0.0f;
+      (_wheelRemainder / (_speedMps / s_wheelCircumferenceM)) : 0.0f;
     unsigned long msSinceLastRev = (unsigned long)(timeFractionAfterLastRev * 1000.0f);
     if (msSinceLastRev > (unsigned long)(dt * 1000.0f))
     {
@@ -131,12 +140,12 @@ void VirtualSpeedModel::reset()
 
 float VirtualSpeedModel::getDistanceKm() const
 {
-  return ((float)_cumulativeRevs + _wheelRemainder) * VIRTUAL_WHEEL_CIRCUMFERENCE_M / 1000.0f;
+  return ((float)_cumulativeRevs + _wheelRemainder) * s_wheelCircumferenceM / 1000.0f;
 }
 
 uint32_t VirtualSpeedModel::getDistanceMeters() const
 {
-  float dist = ((float)_cumulativeRevs + _wheelRemainder) * VIRTUAL_WHEEL_CIRCUMFERENCE_M;
+  float dist = ((float)_cumulativeRevs + _wheelRemainder) * s_wheelCircumferenceM;
   if (dist < 0.0f) dist = 0.0f;
   uint32_t distM = (uint32_t)dist;
   return distM & 0x00FFFFFF; // Clamped to 24-bit for FTMS compatibility
