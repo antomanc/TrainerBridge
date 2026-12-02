@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 ### Added
 - Release workflow: pushing a `v*` tag builds a single flashable `trainerbridge-esp32.bin`
   (`make firmware`) and publishes it as a GitHub release; 0.x tags are pre-releases.
+- Web installer at https://antomanc.github.io/TrainerBridge/: flash the latest release from
+  Chrome or Edge with ESP Web Tools, no toolchain needed (`site/`, published by `pages.yml`).
+- Compatibility table in the README and a compatibility report issue form.
 - CI compile checks for ESP32-S3 and ESP32-C3. Not yet tested on hardware, and their core
   config keeps the NimBLE buffer pool at 12 blocks.
 - Host regression tests: the real firmware against Arduino/NimBLE test doubles, with
