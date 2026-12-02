@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: write
+  actions: write # to start the Pages workflow below
 
 jobs:
   release:
@@ -49,3 +50,9 @@ jobs:
           case "$GITHUB_REF_NAME" in v0.*) prerelease="--prerelease" ;; esac
           gh release create "$GITHUB_REF_NAME" dist/trainerbridge-esp32.bin \
             --title "TrainerBridge $GITHUB_REF_NAME" --notes-file notes.md $prerelease
+      # A release created with GITHUB_TOKEN doesn't trigger other workflows, so start the
+      # Pages deploy here: it picks up the new firmware for the web installer.
+      - name: Publish the new firmware to the web installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --ref main
