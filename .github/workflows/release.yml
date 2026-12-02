@@ -1,0 +1,51 @@
+name: Release
+
+# Push a tag like v0.1.0 to build the firmware and publish a GitHub release with the
+# flashable binary. 0.x releases are marked as pre-releases.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Host regression tests (ASan + UBSan)
+        run: make sanitize
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Install pinned ESP32 core and NimBLE-Arduino
+        run: make deps
+      - name: Build flashable firmware
+        run: make firmware FQBN=esp32:esp32:esp32
+      - name: Release notes from CHANGELOG.md
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '
+            $0 ~ "^## \\[" v "\\]" { found = 1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then
+            echo "CHANGELOG.md has no section for [$version]" >&2
+            exit 1
+          fi
+          cat >> notes.md <<'NOTES'
+
+          ## Install
+
+          Flash it from your browser at https://antomanc.github.io/TrainerBridge/ (Chrome or
+          Edge on a computer, ESP32 connected by USB), or with esptool:
+          `python -m esptool --chip esp32 write_flash 0x0 trainerbridge-esp32.bin`
+          NOTES
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prerelease=""
+          case "$GITHUB_REF_NAME" in v0.*) prerelease="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/trainerbridge-esp32.bin \
+            --title "TrainerBridge $GITHUB_REF_NAME" --notes-file notes.md $prerelease

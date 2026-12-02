@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Release workflow: pushing a `v*` tag builds a single flashable `trainerbridge-esp32.bin`
+  (`make firmware`) and publishes it as a GitHub release; 0.x tags are pre-releases.
+- CI compile checks for ESP32-S3 and ESP32-C3. Not yet tested on hardware, and their core
+  config keeps the NimBLE buffer pool at 12 blocks.
 - Host regression tests: the real firmware against Arduino/NimBLE test doubles, with
   sanitizers in CI (`make test`, `make sanitize`).
 - `Makefile` with `check`, `deps`, `compile`, `upload` and `monitor`.

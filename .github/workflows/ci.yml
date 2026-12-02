@@ -18,10 +18,16 @@ jobs:
 
   compile:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # esp32 is the tested board and the one the release and web flasher ship.
+        # S3 and C3 are compile checks only, not yet ridden on hardware.
+        fqbn: [esp32:esp32:esp32, esp32:esp32:esp32s3, esp32:esp32:esp32c3]
     steps:
       - uses: actions/checkout@v7
       - uses: arduino/setup-arduino-cli@v2
       - name: Install pinned ESP32 core and NimBLE-Arduino
         run: make deps
       - name: Compile firmware
-        run: make compile
+        run: make compile FQBN=${{ matrix.fqbn }}
