@@ -50,6 +50,7 @@
   --warn-soft: #3a2a0c; --warn-text: #fcd34d; color-scheme: dark;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0;
@@ -104,6 +105,21 @@ summary { cursor: pointer; font-weight: 600; }
 details p { color: var(--muted); margin: 10px 0 2px; font-size: 16px; }
 footer { padding: 30px 0 50px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--line); }
 footer p { margin: 6px 0; }
+.settings-form { display: grid; gap: 14px; margin-top: 16px; }
+.field { display: grid; gap: 6px; }
+.field label, .field legend { font-weight: 600; font-size: 15px; }
+.field .hint { color: var(--muted); font-size: 14px; }
+.field input[type=text], .field input[type=number] {
+  font: inherit; padding: 9px 12px; border-radius: 9px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--text); width: 100%; max-width: 360px;
+}
+fieldset.field { border: 0; padding: 0; margin: 0; }
+.radios { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.radios label, .check { font-weight: 400; display: flex; gap: 8px; align-items: center; }
+.row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.log { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); white-space: pre-wrap; margin-top: 12px; max-height: 160px; overflow: auto; }
+.btn.small { padding: 8px 14px; font-size: 14px; }
+.btn.danger { color: #b91c1c; }
 code { font-size: 0.92em; background: var(--accent-soft); padding: 1px 5px; border-radius: 5px; }
 </style>
 </head>
@@ -148,7 +164,7 @@ code { font-size: 0.92em; background: var(--accent-soft); padding: 1px 5px; bord
     <ol class="steps">
       <li>Get a classic <strong>ESP32 DevKit</strong> board (ESP32-WROOM-32, often sold as “ESP32 DevKit V1”) and a USB <em>data</em> cable. S2, S3, C3 and C6 boards are not supported yet.</li>
       <li>Open this page in <strong>Chrome or Edge on a computer</strong>, plug in the board and click Install.</li>
-      <li>Power the board from any USB charger near the trainer and turn the trainer on. The board’s LED blinks while it searches and stays on once it’s connected.</li>
+      <li>Power the board from any USB charger near the trainer and turn the trainer on. The board’s LED blinks while it searches and stays on once it’s connected. It picks the closest trainer and remembers it.</li>
     </ol>
     <div class="install-box">
       <div id="install-ready" hidden>
@@ -172,12 +188,68 @@ code { font-size: 0.92em; background: var(--accent-soft); padding: 1px 5px; bord
     <div class="cols">
       <div class="card">
         <h3>Garmin watch or Edge</h3>
-        <p><em>Settings › Sensors › Add Sensor › Smart Trainer</em>, then pick TrainerBridge. If asked for a wheel size, use 2096&nbsp;mm. Pair your heart rate strap with the Garmin too.</p>
+        <p><em>Settings › Sensors › Add Sensor › Smart Trainer</em>, then pick <strong>TrainerBridge-XXXX</strong> (the last characters differ on every board). If asked for a wheel size, use 2096&nbsp;mm. Pair your heart rate strap with the Garmin too.</p>
       </div>
       <div class="card">
         <h3>Zwift or MyWhoosh</h3>
-        <p>In the pairing screen choose TrainerBridge for both <strong>Controllable</strong> and <strong>Power Source</strong>.</p>
+        <p>In the pairing screen choose TrainerBridge-XXXX for both <strong>Controllable</strong> and <strong>Power Source</strong>.</p>
       </div>
+    </div>
+  </section>
+
+
+  <section id="settings">
+    <h2>Settings (optional)</h2>
+    <p>Out of the box TrainerBridge connects to the closest Bluetooth FTMS trainer and remembers it. To pick again, hold the board’s <strong>BOOT</strong> button for 3 seconds (the LED blinks fast). Everything else can be changed here, with the board plugged into this computer by USB.</p>
+    <div class="install-box">
+      <div class="row">
+        <button class="btn primary" id="cfg-connect">Connect to TrainerBridge</button>
+        <button class="btn small" id="cfg-disconnect" hidden>Disconnect</button>
+      </div>
+      <p class="hint" id="cfg-unsupported" hidden>Your browser can’t talk to USB devices. Open this page in Chrome or Edge on a computer.</p>
+      <form class="settings-form" id="cfg-form" hidden>
+        <fieldset class="field">
+          <legend>Trainer</legend>
+          <div class="radios">
+            <label><input type="radio" name="mode" value="auto"> Closest (automatic)</label>
+            <label><input type="radio" name="mode" value="name"> By name</label>
+            <label><input type="radio" name="mode" value="mac"> By MAC address</label>
+          </div>
+          <div class="hint" id="cfg-trainer-now"></div>
+          <input type="text" id="cfg-trainer-name" placeholder="Part of the trainer’s Bluetooth name, e.g. RYSEL" maxlength="32" hidden>
+          <input type="text" id="cfg-trainer-mac" placeholder="aa:bb:cc:dd:ee:ff" maxlength="17" hidden>
+        </fieldset>
+        <div class="field">
+          <label for="cfg-name">Bluetooth name</label>
+          <input type="text" id="cfg-name" maxlength="20">
+          <span class="hint">What Garmin and the apps show. Empty = default. Re-pair your devices after changing it.</span>
+        </div>
+        <div class="field">
+          <label for="cfg-mass">Rider + bike weight (kg)</label>
+          <input type="number" id="cfg-mass" min="30" max="250" step="0.5">
+          <span class="hint">Used for the virtual speed on your Garmin.</span>
+        </div>
+        <div class="field">
+          <label for="cfg-wheel">Wheel circumference (mm)</label>
+          <input type="number" id="cfg-wheel" min="1000" max="2500" step="1">
+          <span class="hint">Use the same value as the wheel size on your Garmin (2096 for 700x25c).</span>
+        </div>
+        <div class="field">
+          <label for="cfg-scale">Power calibration</label>
+          <input type="number" id="cfg-scale" min="0.5" max="2" step="0.01">
+          <span class="hint">Multiplies the trainer’s watts. 1.00 = unchanged.</span>
+        </div>
+        <div class="field">
+          <label class="check"><input type="checkbox" id="cfg-vspeed"> Virtual speed and distance</label>
+          <label class="check"><input type="checkbox" id="cfg-csc"> Speed sensor for Garmin</label>
+        </div>
+        <div class="row">
+          <button class="btn primary" type="submit">Save</button>
+          <button class="btn small" type="button" id="cfg-forget">Forget trainer now</button>
+          <button class="btn small danger" type="button" id="cfg-reset">Factory reset</button>
+        </div>
+      </form>
+      <div class="log" id="cfg-log" aria-live="polite"></div>
     </div>
   </section>
 
@@ -241,6 +313,178 @@ fetch("firmware/manifest.json", { cache: "no-store" })
     document.getElementById("install-pending").hidden = true;
   })
   .catch(() => {});
+</script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const log = msg => { const l = $("cfg-log"); l.textContent += msg + "\n"; l.scrollTop = l.scrollHeight; };
+  if (!("serial" in navigator)) { $("cfg-connect").hidden = true; $("cfg-unsupported").hidden = false; return; }
+
+  let port, reader, writer, lines = [], waiters = [], current = {};
+
+  async function readLoop() {
+    const decoder = new TextDecoderStream();
+    port.readable.pipeTo(decoder.writable).catch(() => {});
+    reader = decoder.readable.getReader();
+    let buf = "";
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += value;
+        let i;
+        while ((i = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, i).replace(/\r$/, "");
+          buf = buf.slice(i + 1);
+          lines.push(line);
+          waiters = waiters.filter(w => !w(line));
+        }
+      }
+    } catch (e) { /* port closed */ }
+  }
+
+  // Resolves with the lines up to (and including) the first one matching done().
+  function collect(done, timeoutMs) {
+    return new Promise((resolve, reject) => {
+      const got = [];
+      const t = setTimeout(() => { waiters = waiters.filter(w => w !== fn); reject(new Error("timeout")); }, timeoutMs);
+      const fn = line => { got.push(line); if (done(line)) { clearTimeout(t); resolve(got); return true; } return false; };
+      waiters.push(fn);
+    });
+  }
+
+  async function send(cmd) { await writer.write(new TextEncoder().encode(cmd + "\n")); }
+
+  async function command(cmd) {
+    const reply = collect(l => /^(OK|ERR)\b/.test(l), 4000);
+    await send(cmd);
+    const got = await reply;
+    return { ok: got[got.length - 1].startsWith("OK"), last: got[got.length - 1], reboot: false };
+  }
+
+  async function readConfig() {
+    // The board may be rebooting after the port opened: ask until it answers.
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const reply = collect(l => l === "CONFIG END", 1500);
+      await send("config");
+      try {
+        const got = await reply;
+        const cfg = {};
+        for (const l of got) { const i = l.indexOf("="); if (i > 0) cfg[l.slice(0, i)] = l.slice(i + 1); }
+        return cfg;
+      } catch (e) { /* retry */ }
+    }
+    throw new Error("No answer. Is this a TrainerBridge with firmware v0.2.0 or newer?");
+  }
+
+  function showMode() {
+    const mode = document.querySelector("input[name=mode]:checked").value;
+    $("cfg-trainer-name").hidden = mode !== "name";
+    $("cfg-trainer-mac").hidden = mode !== "mac";
+  }
+  document.querySelectorAll("input[name=mode]").forEach(r => r.addEventListener("change", showMode));
+
+  function fill(cfg) {
+    current = cfg;
+    const mode = cfg.trainer_name ? "name" : (cfg.trainer_mac && cfg.trainer_mac_pinned === "yes" ? "mac" : "auto");
+    document.querySelector(`input[name=mode][value=${mode}]`).checked = true;
+    $("cfg-trainer-name").value = cfg.trainer_name || "";
+    $("cfg-trainer-mac").value = cfg.trainer_mac || "";
+    const now = cfg.trainer_connected === "yes" ? `Connected to ${cfg.trainer_current}` : "No trainer connected right now";
+    $("cfg-trainer-now").textContent = now + (cfg.trainer_mac ? ` · remembered ${cfg.trainer_mac}` : "");
+    $("cfg-name").value = cfg.name || "";
+    $("cfg-name").placeholder = cfg.device_name || "";
+    $("cfg-mass").value = cfg.mass_kg;
+    $("cfg-wheel").value = cfg.wheel_mm;
+    $("cfg-scale").value = cfg.power_scale;
+    $("cfg-vspeed").checked = cfg.virtual_speed === "on";
+    $("cfg-csc").checked = cfg.speed_sensor === "on";
+    showMode();
+  }
+
+  async function connect() {
+    try {
+      port = await navigator.serial.requestPort();
+      await port.open({ baudRate: 115200 });
+      // Keep the board running (DTR/RTS drive EN and BOOT on most DevKits).
+      await port.setSignals({ dataTerminalReady: false, requestToSend: false }).catch(() => {});
+      writer = port.writable.getWriter();
+      readLoop();
+      log("Connected. Reading settings…");
+      fill(await readConfig());
+      $("cfg-form").hidden = false; $("cfg-disconnect").hidden = false; $("cfg-connect").hidden = true;
+      log("Settings loaded.");
+    } catch (e) {
+      log("Could not connect: " + e.message);
+      await disconnect();
+    }
+  }
+
+  async function disconnect() {
+    try { if (reader) await reader.cancel(); } catch (e) {}
+    try { if (writer) writer.releaseLock(); } catch (e) {}
+    try { if (port) await port.close(); } catch (e) {}
+    port = reader = writer = null;
+    $("cfg-form").hidden = true; $("cfg-disconnect").hidden = true; $("cfg-connect").hidden = false;
+  }
+
+  async function save(ev) {
+    ev.preventDefault();
+    const mode = document.querySelector("input[name=mode]:checked").value;
+    const cmds = [];
+    const num = (id, key, digits) => {
+      const v = Number($(id).value);
+      if ($(id).value !== "" && v.toFixed(digits) !== Number(current[key]).toFixed(digits)) cmds.push(`set ${key} ${v}`);
+    };
+    if (mode === "auto" && (current.trainer_name || current.trainer_mac_pinned === "yes")) cmds.push("forget");
+    if (mode === "name") {
+      const n = $("cfg-trainer-name").value.trim();
+      if (!n) { log("Enter part of the trainer’s name."); return; }
+      if (n !== current.trainer_name) cmds.push("set trainer_mac", `set trainer_name ${n}`);
+    }
+    if (mode === "mac") {
+      const m = $("cfg-trainer-mac").value.trim().toLowerCase();
+      if (!/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(m)) { log("The MAC address must look like aa:bb:cc:dd:ee:ff."); return; }
+      if (m !== current.trainer_mac || current.trainer_name) cmds.push("set trainer_name", `set trainer_mac ${m}`);
+    }
+    if ($("cfg-name").value.trim() !== (current.name || "")) cmds.push(`set name ${$("cfg-name").value.trim()}`);
+    num("cfg-mass", "mass_kg", 1); num("cfg-wheel", "wheel_mm", 0); num("cfg-scale", "power_scale", 2);
+    const vs = $("cfg-vspeed").checked ? "on" : "off", cs = $("cfg-csc").checked ? "on" : "off";
+    if (vs !== current.virtual_speed) cmds.push(`set virtual_speed ${vs}`);
+    if (cs !== current.speed_sensor) cmds.push(`set speed_sensor ${cs}`);
+    if (!cmds.length) { log("Nothing changed."); return; }
+
+    let reboot = false;
+    for (const c of cmds) {
+      try {
+        const reply = collect(l => /^(OK|ERR)\b/.test(l), 4000);
+        const rebootLine = collect(l => l === "REBOOT NEEDED", 600).then(() => true, () => false);
+        await send(c);
+        const got = await reply;
+        const last = got[got.length - 1];
+        log(`${c} → ${last}`);
+        if (await rebootLine) reboot = true;
+      } catch (e) { log(`${c} → no answer`); }
+    }
+    if (reboot) { log("Restarting the bridge to apply…"); await send("reboot"); await new Promise(r => setTimeout(r, 2500)); }
+    try { fill(await readConfig()); log("Saved."); } catch (e) { log(e.message); }
+  }
+
+  $("cfg-connect").addEventListener("click", connect);
+  $("cfg-disconnect").addEventListener("click", disconnect);
+  $("cfg-form").addEventListener("submit", save);
+  $("cfg-forget").addEventListener("click", async () => {
+    const r = await command("forget").catch(() => null);
+    log(r ? "Trainer forgotten: searching for the closest one." : "No answer.");
+    setTimeout(async () => { try { fill(await readConfig()); } catch (e) {} }, 1500);
+  });
+  $("cfg-reset").addEventListener("click", async () => {
+    if (!confirm("Erase all settings on the bridge and restart it?")) return;
+    await send("reset"); log("Settings erased. The bridge is restarting.");
+    await new Promise(r => setTimeout(r, 2500));
+    try { fill(await readConfig()); } catch (e) { log(e.message); }
+  });
+})();
 </script>
 </body>
 </html>

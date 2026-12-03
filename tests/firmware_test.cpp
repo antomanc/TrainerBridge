@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <functional>
 #include <vector>
+#include <Preferences.h>
 #include "../TrainerBridge/TrainerBridge.ino"
 
 // Unlike assert(), stays active under NDEBUG and names the failing test.
@@ -86,6 +87,7 @@ static void moduleSelfChecks() {
   CHECK(TrainerMatcher::selfCheck());
   CHECK(StatusLed::selfCheck());
   CHECK(VirtualSpeedModel::selfCheck());
+  CHECK(SettingsStore::selfCheck());
 }
 
 static void bootStartsAnEightSecondScan() {
@@ -95,10 +97,19 @@ static void bootStartsAnEightSecondScan() {
   CHECK(scanning && scanner()->starts==1 && scanner()->duration==8000 && scanner()->clears==1);
 }
 
+static void bootUsesUniqueNameAndBridgeMarker() {
+  CHECK(std::string(deviceName)=="TrainerBridge-A1B2"); // last two bytes of the BT MAC
+  CHECK(NimBLEDevice::advertising.manufacturerData==std::string("\xff\xffTB",4));
+  CHECK(settings.get().trainerMac[0]==0 && settings.get().trainerName[0]==0); // automatic
+}
+
 static void ignoresOtherDevicesAndRetriesAfterThreeSeconds() {
-  NimBLEAdvertisedDevice other; other.name="Other trainer";
+  NimBLEAdvertisedDevice other; other.name="Heart rate strap"; other.ftms=false;
   advertise(other);
-  CHECK(!doConnectReal && scanning);
+  NimBLEAdvertisedDevice bridge; bridge.name="Renamed bridge"; bridge.rssi=-10;
+  bridge.address=NimBLEAddress("11:11:11:11:11:11"); bridge.manufacturerData=std::string("\xff\xffTB",4);
+  advertise(bridge); // Another TrainerBridge advertises FTMS too: never a candidate.
+  CHECK(!doConnectReal && scanning && !haveCandidate);
   completeScan();
   CHECK(doScan && !scanning);
   const auto retry=lastScanAt;
@@ -106,13 +117,21 @@ static void ignoresOtherDevicesAndRetriesAfterThreeSeconds() {
   testNow=retry;   loop(); CHECK(scanner()->starts==2);
 }
 
-static void connectsToMatchingTrainer() {
-  advertise(trainer);
-  CHECK(doConnectReal && !doScan && !scanning);
+static void picksClosestTrainerAndRemembersIt() {
+  NimBLEAdvertisedDevice far; far.name="Neighbour trainer"; far.rssi=-85;
+  far.address=NimBLEAddress("22:22:22:22:22:22");
+  advertise(far);
+  advertise(trainer); // rssi -40: closer
+  advertise(far);
+  CHECK(!doConnectReal && scanning); // Automatic mode waits for the whole scan.
+  completeScan();
+  CHECK(doConnectReal && !doScan);
   CHECK(realTrainerAddress.toString()==trainer.address.toString());
-  completeScan(); CHECK(!doScan); // The stop after a match must not schedule another scan.
   loop();
   CHECK(realConnected && proxyReady && realClient);
+  CHECK(std::string(settings.get().trainerMac)==trainer.address.toString());
+  CHECK(std::get<std::string>(Preferences::store["trainerbridge"]["trainer_mac"])==trainer.address.toString());
+  CHECK(!settings.get().trainerPinned); // learned, not pinned by the user
   CHECK(realIndoorBikeDataChr->callback==realIndoorBikeDataCallback);
   CHECK(realControlPointChr->callback==realControlPointCallback);
 }
@@ -503,6 +522,102 @@ static void retriesScanWhenScanStartFails() {
   CHECK(scanner()->starts==starts+2 && scanning && !doScan);
 }
 
+
+// ---------- plug and play: remembered trainer, BOOT button, settings ----------
+
+static void rememberedTrainerIgnoresCloserOnes() {
+  // retriesScanWhenScanStartFails left a scan running with no trainer connected.
+  CHECK(scanning && !realConnected);
+  NimBLEAdvertisedDevice closer; closer.name="Closer trainer"; closer.rssi=-20;
+  closer.address=NimBLEAddress("33:33:33:33:33:33");
+  advertise(closer);
+  CHECK(!doConnectReal && !haveCandidate);
+  advertise(trainer); // The remembered MAC connects at once, no need to finish the scan.
+  CHECK(doConnectReal);
+  loop();
+  CHECK(realConnected);
+  settleControlOnConnect();
+}
+
+static void bootButtonForgetsTrainerAndPicksAgain() {
+  const auto disconnects=realClient->disconnectCalls;
+  bootButtonLevel=LOW;
+  const auto pressedAt=testNow; loop(); // loop() itself advances the clock by 1 ms (delay).
+  testNow=pressedAt+BOOT_BUTTON_HOLD_MS-1; loop();
+  CHECK(settings.get().trainerMac[0]!=0 && realClient->disconnectCalls==disconnects);
+  testNow=pressedAt+BOOT_BUTTON_HOLD_MS; loop();
+  CHECK(settings.get().trainerMac[0]==0 && targetMac[0]==0);
+  CHECK(!Preferences::store["trainerbridge"].count("trainer_mac"));
+  loop(); CHECK(statusLed.getState()==LedState::CONFIRM || !ENABLE_STATUS_LED); // fast blink
+  CHECK(!realConnected && doScan); // The link was dropped to search again.
+  testNow+=5000; loop(); CHECK(scanning); // Still held: fires only once.
+  bootButtonLevel=HIGH; loop();
+
+  NimBLEAdvertisedDevice other; other.name="Other trainer"; other.rssi=-70;
+  other.address=NimBLEAddress("44:44:44:44:44:44");
+  advertise(other); advertise(trainer);
+  completeScan();
+  CHECK(doConnectReal && realTrainerAddress.toString()==trainer.address.toString());
+  loop();
+  CHECK(realConnected && std::string(settings.get().trainerMac)==trainer.address.toString());
+  settleControlOnConnect();
+}
+
+static void serialSetSavesValidatesAndApplies() {
+  executeSerialCommand("SET power_scale 1.10");
+  CHECK(std::fabs(powerFilter.getScale()-1.10f)<0.001f);
+  CHECK(std::get<float>(Preferences::store["trainerbridge"]["power_scale"])>1.09f);
+
+  executeSerialCommand("set mass_kg 9999"); // Out of range: rejected, nothing saved.
+  CHECK(settings.get().massKg==VIRTUAL_TOTAL_MASS_KG && !settings.isSaved("mass_kg"));
+  executeSerialCommand("set bogus 1");
+  CHECK(!settings.isSaved("bogus"));
+
+  executeSerialCommand("set wheel_mm 2105");
+  CHECK(std::fabs(VirtualSpeedModel::wheelCircumferenceM()-2.105f)<0.0001f);
+
+  executeSerialCommand("set name Antonio Bike"); // Case kept; applies after a reboot.
+  CHECK(std::string(settings.get().deviceName)=="Antonio Bike");
+  CHECK(std::string(deviceName)=="TrainerBridge-A1B2");
+
+  executeSerialCommand("set speed_sensor off");
+  CHECK(!settings.get().speedSensor && cfgSpeedSensor);
+  executeSerialCommand("set speed_sensor maybe");
+  CHECK(!settings.get().speedSensor);
+
+  executeSerialCommand("set trainer_mac AA:BB:CC:DD:EE:0X"); // Invalid MAC: kept as is.
+  CHECK(std::string(settings.get().trainerMac)==trainer.address.toString());
+  executeSerialCommand("set trainer_mac AA:BB:CC:DD:EE:FF"); // Same trainer, now pinned.
+  CHECK(settings.get().trainerPinned && std::string(targetMac)==trainer.address.toString());
+  testNow=lastScanAt; loop(); advertise(trainer); loop(); CHECK(realConnected);
+  settleControlOnConnect();
+
+  // Pinning another trainer by name drops the current link and matches by name.
+  executeSerialCommand("set trainer_mac");
+  executeSerialCommand("set trainer_name Rysel");
+  CHECK(std::string(targetName)=="Rysel" && targetMac[0]==0 && !realConnected);
+  NimBLEAdvertisedDevice other; other.name="Other trainer"; other.address=NimBLEAddress("55:55:55:55:55:55");
+  testNow=lastScanAt; loop(); CHECK(scanning);
+  advertise(other); CHECK(!doConnectReal && !haveCandidate);
+  advertise(trainer); CHECK(doConnectReal); loop(); CHECK(realConnected);
+  settleControlOnConnect();
+  CHECK(std::string(settings.get().trainerMac).empty()); // A name match is not "learned".
+}
+
+static void settingsSurviveRebootAndResetErasesThem() {
+  SettingsStore afterReboot; afterReboot.load();
+  CHECK(std::fabs(afterReboot.get().powerScale-1.10f)<0.001f);
+  CHECK(afterReboot.get().wheelMm==2105 && !afterReboot.get().speedSensor);
+  CHECK(std::string(afterReboot.get().deviceName)=="Antonio Bike");
+  CHECK(std::string(afterReboot.get().trainerName)=="Rysel");
+
+  const auto restarts=restartCalls;
+  executeSerialCommand("reset");
+  CHECK(restartCalls==restarts+1 && Preferences::store["trainerbridge"].empty());
+  SettingsStore fresh; fresh.load();
+  CHECK(fresh.get().powerScale==DEFAULT_POWER_SCALE && fresh.get().trainerName[0]==0);
+}
+
 static void queueCoalescesPerClient() {
   CommandQueue queue;
   uint8_t command[]={FTMS_CP_OP_SET_TARGET_POWER,1,0};
@@ -531,8 +646,9 @@ int main() {
 #define T(fn) {#fn,fn}
     T(moduleSelfChecks),
     T(bootStartsAnEightSecondScan),
+    T(bootUsesUniqueNameAndBridgeMarker),
     T(ignoresOtherDevicesAndRetriesAfterThreeSeconds),
-    T(connectsToMatchingTrainer),
+    T(picksClosestTrainerAndRemembersIt),
     T(requestsTrainerControlOnConnect),
     T(pausesAdvertisingAtTwoClients),
     T(sendsIdenticalTelemetryToEverySubscriber),
@@ -561,6 +677,10 @@ int main() {
     T(rejectedWriteResponseIsRetried),
     T(failedConnectOrSubscribeReturnsToScanning),
     T(retriesScanWhenScanStartFails),
+    T(rememberedTrainerIgnoresCloserOnes),
+    T(bootButtonForgetsTrainerAndPicksAgain),
+    T(serialSetSavesValidatesAndApplies),
+    T(settingsSurviveRebootAndResetErasesThem),
     T(queueCoalescesPerClient),
     T(queueEnforcesBoundsAndCapacity),
 #undef T

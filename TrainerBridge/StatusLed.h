@@ -5,7 +5,8 @@
 enum class LedState : uint8_t {
   OFF,
   BLINK_SCANNING,
-  SOLID_ON
+  SOLID_ON,
+  CONFIRM        // fast blink: a button action was accepted
 };
 
 class StatusLed {
@@ -17,6 +18,9 @@ public:
 
   // Non-blocking update called from loop()
   void update(bool realConnected, bool isSearching);
+
+  // Fast blink for durationMs, over any other state (e.g. "trainer forgotten").
+  void confirm(unsigned long durationMs);
 
   // Current logical LED pattern state
   LedState getState() const { return _currentState; }
@@ -36,6 +40,7 @@ private:
   LedState _currentState;
   bool _currentPinLevel; // Current electrical level driven to pin (true = HIGH, false = LOW)
   unsigned long _lastToggleMs;
+  unsigned long _confirmUntilMs;
 
   void setPinLevel(bool level);
 };

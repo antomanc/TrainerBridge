@@ -17,7 +17,12 @@ ESP32 core and NimBLE-Arduino, which is the API compatibility check.
 `tests/firmware_test.cpp` runs named tests in order, as one session. Covered:
 
 - Module self-checks (trainer matcher, LED, speed model).
-- Scanning: ignoring other devices, 8 s scans, the 3 s retry, no extra scan after a match.
+- Scanning: ignoring other devices and other TrainerBridges, 8 s scans, the 3 s retry.
+- Plug and play: the closest FTMS trainer wins and is remembered; a remembered trainer
+  ignores closer ones; the BOOT button (3 s hold, fires once) forgets it and picks again.
+- Settings: `set` validates, saves and applies (or asks for a reboot); names keep their case;
+  pinning by MAC or name re-targets the trainer link; settings survive a reboot; `reset`
+  erases them.
 - Connecting: subscriptions, Request Control sent to the trainer, its reply not forwarded.
 - Two clients: identical CPS, CSC and FTMS telemetry; advertising pauses at two clients.
 - Control Point: local Request Control, Reset and Start answers, Start forwarded to the
@@ -44,7 +49,11 @@ NimBLE upgrade. It needs an ESP32, a trainer, a Garmin and an app.
    crash, watchdog reset or heap growth (`status`).
 3. **Two clients**: Garmin and app together. Power, speed and distance reach both; one
    disconnecting and rejoining doesn't interrupt the other.
-4. **Control**: ERG target, simulation grade, Start/Stop and Reset against the real trainer.
+4. **Plug and play**: on a board with no saved settings, the bridge picks the trainer by
+   itself and `config` shows its MAC. Hold BOOT 3 s: fast blink, reconnect. With a second
+   FTMS device or TrainerBridge nearby, check it doesn't get picked. Change settings from the
+   web page and check they survive a power cycle.
+5. **Control**: ERG target, simulation grade, Start/Stop and Reset against the real trainer.
    Resistance changes, and only the sending app gets the response. Disconnect each side while
    a command is pending, and repeat after a trainer reconnect.
 

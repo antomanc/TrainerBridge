@@ -67,14 +67,22 @@ make upload PORT=/dev/ttyUSB0      # build with all warnings and flash
 make monitor                       # optional: serial console at 115200 baud
 ```
 
-Turn on the trainer: the LED blinks while the bridge looks for it and stays on once connected.
-Then pair your devices with **TrainerBridge**:
+## Use it
+
+Turn on the trainer near the bridge. The LED blinks while the bridge looks for it and stays on
+once connected. The first time, the bridge picks the **closest** Bluetooth FTMS trainer (other
+TrainerBridges are ignored) and remembers it, so it never connects to a neighbour's trainer.
+To pick again (new trainer, wrong one), **hold the BOOT button for 3 seconds**: the LED blinks
+fast and the bridge searches again.
+
+Then pair your devices with **TrainerBridge-XXXX** (the last four characters differ on every
+board):
 
 **Garmin Edge or watch**: *Settings > Sensors > Add Sensor > Smart Trainer*, pick
-TrainerBridge. You get power, speed and distance over one connection. If asked for a wheel
+TrainerBridge-XXXX. You get power, speed and distance over one connection. If asked for a wheel
 size, use **2096 mm**. (Alternatively, add it as a *Speed/Cadence* sensor and a *Power* sensor.)
 
-**Zwift, MyWhoosh**: in the pairing screen, choose TrainerBridge for both
+**Zwift, MyWhoosh**: in the pairing screen, choose TrainerBridge-XXXX for both
 **Controllable** and **Power Source**.
 
 ## Compatibility
@@ -96,22 +104,27 @@ Trainers that speak only proprietary protocols (no FTMS) are not supported.
 
 ## Configure
 
-Everything lives in [`TrainerBridge/Config.h`](TrainerBridge/Config.h). Defaults work for a
-Van Rysel D100. The settings you are most likely to change:
+No configuration is needed. To change something, open the
+[web page](https://antomanc.github.io/TrainerBridge/#settings) with the board plugged in by USB
+(Chrome or Edge), or use the serial console. Settings are saved on the ESP32 and survive
+reflashing the same firmware; `reset` erases them.
 
-| Setting | Default | |
+| Key | Default | |
 |---|---|---|
-| `TARGET_NAME_CONTAINS` | `"RYSEL"` | Case-insensitive part of the trainer's Bluetooth name |
-| `TARGET_MAC` | `""` | Exact trainer MAC. Takes priority over the name; leave both empty to use the first FTMS trainer found |
-| `DEVICE_NAME` | `"TrainerBridge"` | Name apps and Garmin see |
-| `DEFAULT_POWER_SCALE` | `1.00` | Multiply the trainer's watts, if it reads high or low |
-| `ENABLE_VIRTUAL_SPEED` | `true` | Physics-based speed and distance |
-| `ENABLE_CSC_SERVICE` | `true` | Speed sensor service for Garmin |
-| `VIRTUAL_WHEEL_CIRCUMFERENCE_M` | `2.096` | Match the wheel size set on your Garmin (700x25c) |
-| `STATUS_LED_PIN` | `LED_BUILTIN` or `2` | Status LED GPIO; `STATUS_LED_ACTIVE_HIGH` sets polarity |
-| `DEBUG_LOG` | `0` | Set to `1` for verbose serial logging while debugging |
+| `trainer_mac` | learned | Connect only to this trainer. Learned automatically the first time; `forget` or the BOOT button clears it |
+| `trainer_name` | empty | Connect to the first trainer whose Bluetooth name contains this text (e.g. `RYSEL`), instead of the closest one |
+| `name` | `TrainerBridge-XXXX` | Bluetooth name apps and Garmin see (max 20 characters) |
+| `power_scale` | `1.00` | Multiply the trainer's watts, if it reads high or low (0.5 to 2.0) |
+| `mass_kg` | `85` | Rider + bike, for the virtual speed |
+| `wheel_mm` | `2096` | Wheel circumference: match the wheel size set on your Garmin (700x25c) |
+| `virtual_speed` | `on` | Physics-based speed and distance |
+| `speed_sensor` | `on` | Speed sensor service for Garmin |
 
-Rider mass, CdA, rolling resistance and coasting are in the same file.
+`name`, `virtual_speed` and `speed_sensor` apply after a reboot; the rest apply at once.
+
+The factory defaults, and the advanced settings (CdA, rolling resistance, coasting, status
+LED pin, BOOT button, connection parameters), are in
+[`TrainerBridge/Config.h`](TrainerBridge/Config.h). A saved setting wins over `Config.h`.
 [→ How it works](docs/how-it-works.md) explains the model and the Bluetooth services.
 
 ## Serial console
@@ -119,10 +132,15 @@ Rider mass, CdA, rolling resistance and coasting are in the same file.
 Open the serial port at 115200 baud (`make monitor`):
 
 ```
-status        Connection, power, virtual speed, distance and control queue state
-scale 1.05    Change the power calibration until reboot
-p 200         Send an ERG target of 200 W to the trainer (testing)
-adv / noadv   Start or stop advertising to apps and Garmin
+status                Connection, power, virtual speed, distance and control queue state
+config                Saved settings, one key=value per line
+set <key> <value>     Save a setting; an empty value restores the factory default
+forget                Forget the trainer and pick the closest one again (= BOOT button)
+reset                 Erase all saved settings and reboot
+reboot                Restart the bridge
+scale 1.05            Power calibration until reboot (testing)
+p 200                 Send an ERG target of 200 W to the trainer (testing)
+adv / noadv           Start or stop advertising to apps and Garmin
 ```
 
 ## Design

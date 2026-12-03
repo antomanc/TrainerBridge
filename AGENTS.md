@@ -14,6 +14,9 @@ several BLE clients. Read [docs/how-it-works.md](docs/how-it-works.md) first.
   leaving the critical section.
 - Control Point responses go only to the originating connection handle. Never indicate to
   all clients: Garmin drops sensors that send unexpected indications.
+- Runtime settings live in `Settings.cpp` (NVS via `Preferences`). The scan callbacks read
+  the trainer target from `targetMac`/`targetName` under `settingsMux`; never read
+  `settings` or write NVS from a NimBLE callback.
 - Add a named test to `tests/firmware_test.cpp` for any behaviour you change. Extend the
   stubs in `tests/stubs/` only as far as the firmware uses the real API.
 - Nothing here replaces a ride on real hardware: say so in the PR and point to the

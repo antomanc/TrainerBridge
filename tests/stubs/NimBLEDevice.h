@@ -94,17 +94,24 @@ struct NimBLEAdvertising {
   void setAppearance(int) {}
   void addServiceUUID(const NimBLEUUID&) {}
   void setServiceData(const NimBLEUUID&,const uint8_t*,size_t) {}
+  std::string manufacturerData;
+  void setManufacturerData(const uint8_t* d,size_t n) {manufacturerData.assign(reinterpret_cast<const char*>(d),n);}
   void setMinInterval(int) {}
   void setMaxInterval(int) {}
 };
 struct NimBLEAdvertisedDevice {
   std::string name="Van Rysel D100";
   NimBLEAddress address{"aa:bb:cc:dd:ee:ff"};
+  int rssi=-40;
+  bool ftms=true;
+  std::string manufacturerData;
   std::string getName() const {return name;}
   NimBLEAddress getAddress() const {return address;}
-  int getRSSI() const {return -40;}
-  bool haveServiceUUID() const {return true;}
-  bool isAdvertisingService(const NimBLEUUID&) const {return true;}
+  int getRSSI() const {return rssi;}
+  bool haveServiceUUID() const {return ftms;}
+  bool isAdvertisingService(const NimBLEUUID&) const {return ftms;}
+  bool haveManufacturerData() const {return !manufacturerData.empty();}
+  std::string getManufacturerData() const {return manufacturerData;}
   NimBLEUUID getServiceUUID() const {return NimBLEUUID(0x1826);}
 };
 struct NimBLEScanResults {int getCount() const {return 0;}};
