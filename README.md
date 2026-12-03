@@ -24,7 +24,8 @@ an ESP32 board, a USB cable and Chrome or Edge.
 Riding indoors with an app *and* a bike computer usually means compromises:
 - the trainer drops the Garmin as soon as Zwift connects, or the other way round
 - no speed or distance on the Garmin indoors, because there's no GPS and no wheel sensor
-- ride data split between the app and your Garmin history
+- ride data split between the app and your Garmin history, and no **Garmin Training Effect**,
+  Training Load or Training Status for indoor rides done in Zwift
 - a separate power meter or speed sensor just to record the ride twice
 
 TrainerBridge sits in between and gives everyone what they need from one trainer connection.
@@ -93,6 +94,40 @@ whether it worked or not.
 TrainerBridge is most useful with trainers that accept **only one Bluetooth connection** and
 have no ANT+, like the D100: without it, the app and your Garmin can't both connect.
 Trainers that speak only proprietary protocols (no FTMS) are not supported.
+
+## FAQ
+
+**How do I get Garmin Training Effect when I train with Zwift?**
+Record the ride on your Garmin while Zwift controls the trainer. Training Effect, Training
+Load, Training Status and recovery time are computed by the watch or Edge during an activity it
+records itself; a ride that Zwift or MyWhoosh uploads to Garmin Connect doesn't give you the same
+on-device metrics. With TrainerBridge the Garmin records an *Indoor Bike* activity with real power,
+speed and distance while Zwift keeps ERG and simulation. Training Effect relies mostly on heart
+rate, so pair a heart rate strap (or use the watch's wrist sensor).
+
+**Can Zwift and my Garmin connect to the trainer at the same time?**
+Only if the trainer accepts several connections, or has ANT+ for the Garmin. Many budget trainers
+(like the Decathlon Van Rysel D100) accept a single Bluetooth connection: whoever connects first
+wins. TrainerBridge takes that one connection and shares it with Zwift (or MyWhoosh, TrainerDay)
+and your Garmin.
+
+**My trainer has ANT+ FE-C. Do I need this?**
+Probably not: pair the Garmin over ANT+ and Zwift over Bluetooth. TrainerBridge is for trainers
+that are Bluetooth-only and single-connection.
+
+**Can Garmin control the trainer instead of Zwift?**
+Yes, pair it as a *Smart Trainer*: the Garmin can run its own workouts in ERG. Use one controller
+at a time; the bridge keeps the last client that set a target power in charge of ERG.
+
+**Will the ride appear twice in Garmin Connect?**
+If Zwift also uploads to Garmin Connect, yes. Turn off the app's Garmin upload or delete one.
+
+**Is the speed on the Garmin the same as in Zwift?**
+No. The bridge computes a flat-road speed from your power; Zwift uses its own course and gradient.
+
+**Garmin Edge pairs it only as a power meter, without speed.**
+Add it as a *Smart Trainer* instead, which carries power, speed and distance. Follow
+[#4](https://github.com/antomanc/TrainerBridge/issues/4) for Edge 1030 and epix Gen 2.
 
 ## Configure
 
