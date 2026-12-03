@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TrainerBridge: use your smart trainer with Zwift or MyWhoosh and Garmin at once</title>
-<meta name="description" content="Your trainer accepts only one Bluetooth connection, like the Van Rysel D100? TrainerBridge turns a 5–10 € ESP32 into a bridge so Zwift or MyWhoosh and your Garmin connect at the same time. Install it from your browser.">
+<title>TrainerBridge: use your smart trainer with Zwift and Garmin at once (and keep Garmin Training Effect)</title>
+<meta name="description" content="Your trainer accepts only one Bluetooth connection, like the Van Rysel D100? TrainerBridge turns a 5–10 € ESP32 into a bridge so Zwift or MyWhoosh and your Garmin connect at the same time: Zwift controls ERG, your Garmin records power, speed and distance and gives you Training Effect. Install it from your browser.">
 <link rel="canonical" href="https://antomanc.github.io/TrainerBridge/">
 <meta property="og:title" content="TrainerBridge: one trainer, your app and your Garmin at the same time">
 <meta property="og:description" content="A 5–10 € ESP32 shares a single-connection Bluetooth trainer (like the Van Rysel D100) with Zwift or MyWhoosh and your Garmin. Open source, install from your browser.">
@@ -12,6 +12,100 @@
 <meta property="og:url" content="https://antomanc.github.io/TrainerBridge/">
 <meta property="og:image" content="https://antomanc.github.io/TrainerBridge/how-it-works.svg">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2316a34a'/%3E%3Cpath d='M7 16h18M19 10l6 6-6 6M13 10l-6 6 6 6' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<script type="application/ld+json">
+[
+ {
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "TrainerBridge",
+  "applicationCategory": "UtilitiesApplication",
+  "operatingSystem": "ESP32 firmware (install from Chrome or Edge)",
+  "offers": {
+   "@type": "Offer",
+   "price": "0",
+   "priceCurrency": "EUR"
+  },
+  "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+  "url": "https://antomanc.github.io/TrainerBridge/",
+  "codeRepository": "https://github.com/antomanc/TrainerBridge",
+  "author": {
+   "@type": "Person",
+   "name": "Antonio Mancini"
+  },
+  "description": "Open-source ESP32 Bluetooth bridge that shares one FTMS smart trainer (such as a single-connection Decathlon Van Rysel D100) with Zwift, MyWhoosh or TrainerDay and a Garmin watch or Edge at the same time, so the Garmin records the ride with power, speed and distance and computes Training Effect."
+ },
+ {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+   {
+    "@type": "Question",
+    "name": "How do I get Garmin Training Effect when I train with Zwift?",
+    "acceptedAnswer": {
+     "@type": "Answer",
+     "text": "Record the ride on your Garmin while Zwift controls the trainer. Training Effect, Training Load and Training Status are computed by the watch or Edge during an activity it records itself, like an outdoor ride. TrainerBridge gives it real power, speed and distance while Zwift keeps ERG. Training Effect relies mostly on heart rate, so pair your heart rate strap with the Garmin: many straps connect to the Garmin and the app at the same time."
+    }
+   },
+   {
+    "@type": "Question",
+    "name": "Can Zwift and my Garmin connect to the trainer at the same time?",
+    "acceptedAnswer": {
+     "@type": "Answer",
+     "text": "Only if the trainer accepts several connections, or has ANT+ for the Garmin. Many budget trainers, like the Van Rysel D100, accept a single Bluetooth connection: whoever connects first wins. TrainerBridge takes that one connection and shares it with Zwift (or MyWhoosh, TrainerDay) and your Garmin."
+    }
+   },
+   {
+    "@type": "Question",
+    "name": "My trainer has ANT+ FE-C. Do I need this?",
+    "acceptedAnswer": {
+     "@type": "Answer",
+     "text": "Probably not: pair the Garmin over ANT+ and Zwift over Bluetooth. TrainerBridge is for trainers that are Bluetooth-only and accept one connection."
+    }
+   },
+   {
+    "@type": "Question",
+    "name": "Is the speed on my Garmin the same as in the app?",
+    "acceptedAnswer": {
+     "@type": "Answer",
+     "text": "No. TrainerBridge computes a virtual speed from your power, as if you were riding on a flat road. The app uses its own course and gradient, so the two will differ."
+    }
+   },
+   {
+    "@type": "Question",
+    "name": "Do I need ANT+?",
+    "acceptedAnswer": {
+     "@type": "Answer",
+     "text": "No. Everything is Bluetooth. Your Garmin must support Bluetooth sensors, as most recent Edge computers and sports watches do."
+    }
+   },
+   {
+    "@type": "Question",
+    "name": "Will I get the ride twice in Garmin Connect?",
+    "acceptedAnswer": {
+     "@type": "Answer",
+     "text": "If the app also uploads to Garmin Connect, yes. Turn off the app’s Garmin upload, or delete one of the two."
+    }
+   },
+   {
+    "@type": "Question",
+    "name": "My trainer isn’t a D100. Will it work?",
+    "acceptedAnswer": {
+     "@type": "Answer",
+     "text": "Any trainer that speaks Bluetooth FTMS should work, but only the D100 has been tested so far. Trainers with only proprietary protocols are not supported. If you try it, please report the result."
+    }
+   },
+   {
+    "@type": "Question",
+    "name": "Is it safe? Does it need an account or internet?",
+    "acceptedAnswer": {
+     "@type": "Answer",
+     "text": "No account, no internet, no app to install. The firmware is open source (GPL-3.0) and only talks Bluetooth to your trainer and devices."
+    }
+   }
+  ]
+ }
+]
+</script>
 <script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
 <style>
 :root {
@@ -273,8 +367,16 @@ code { font-size: 0.92em; background: var(--accent-soft); padding: 1px 5px; bord
   <section>
     <h2>Questions</h2>
     <details>
-      <summary>Will Garmin Connect show Training Effect?</summary>
-      <p>It should: your Garmin records the ride itself, so it computes Training Effect like on an outdoor ride. It relies mostly on heart rate, so pair your heart rate strap with the Garmin. Many straps can connect to the Garmin and the app at the same time.</p>
+      <summary>How do I get Garmin Training Effect when I train with Zwift?</summary>
+      <p>Record the ride on your Garmin while Zwift controls the trainer. Training Effect, Training Load and Training Status are computed by the watch or Edge during an activity it records itself, like an outdoor ride. TrainerBridge gives it real power, speed and distance while Zwift keeps ERG. Training Effect relies mostly on heart rate, so pair your heart rate strap with the Garmin: many straps connect to the Garmin and the app at the same time.</p>
+    </details>
+    <details>
+      <summary>Can Zwift and my Garmin connect to the trainer at the same time?</summary>
+      <p>Only if the trainer accepts several connections, or has ANT+ for the Garmin. Many budget trainers, like the Van Rysel D100, accept a single Bluetooth connection: whoever connects first wins. TrainerBridge takes that one connection and shares it with Zwift (or MyWhoosh, TrainerDay) and your Garmin.</p>
+    </details>
+    <details>
+      <summary>My trainer has ANT+ FE-C. Do I need this?</summary>
+      <p>Probably not: pair the Garmin over ANT+ and Zwift over Bluetooth. TrainerBridge is for trainers that are Bluetooth-only and accept one connection.</p>
     </details>
     <details>
       <summary>Is the speed on my Garmin the same as in the app?</summary>
