@@ -16,8 +16,15 @@ Not needed when the trainer has ANT+ FE-C (pair the Garmin over ANT+, the app ov
 - [README](https://github.com/antomanc/TrainerBridge/blob/main/README.md): what it does, install, pairing, FAQ, settings
 - [Web installer](https://antomanc.github.io/TrainerBridge/): flash the firmware and change settings from the browser
 - [How it works](https://github.com/antomanc/TrainerBridge/blob/main/docs/how-it-works.md): Bluetooth services (FTMS, CPS, CSC), control point, virtual speed model
+- [TrainerBridge or QZ?](https://github.com/antomanc/TrainerBridge#trainerbridge-or-qz): when QZ (qdomyos-zwift) is the better choice
+- [Releases](https://github.com/antomanc/TrainerBridge/releases): firmware binaries and changelog
 - [Compatibility reports](https://github.com/antomanc/TrainerBridge/issues?q=label%3Acompatibility): tested trainers, Garmin devices and apps
 
 ## Status
 
 Tested: Van Rysel D100 + Garmin Forerunner 970 + Zwift / MyWhoosh. Other FTMS trainers and Garmin Edge computers are untested; Edge 1030 / epix Gen 2 speed pairing is tracked in issue #4.
+
+## Optional
+
+- [Download stats](https://antomanc.github.io/stats/)
+- Android apps by the same author: [Ameki](https://github.com/antomanc/ameki) (weather widgets), [Tameki](https://github.com/antomanc/tameki) (expenses and subscriptions), [Kateki](https://github.com/antomanc/kateki) (calorie and macro tracker)

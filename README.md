@@ -1,5 +1,10 @@
 # TrainerBridge
 
+[![Downloads](https://img.shields.io/endpoint?url=https://antomanc.github.io/stats/badges/TrainerBridge.json)](https://antomanc.github.io/stats/)
+[![Release](https://img.shields.io/github/v/release/antomanc/TrainerBridge?include_prereleases&label=firmware)](https://github.com/antomanc/TrainerBridge/releases/latest)
+[![CI](https://github.com/antomanc/TrainerBridge/actions/workflows/ci.yml/badge.svg)](https://github.com/antomanc/TrainerBridge/actions)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+
 **Turn an ESP32 into a Bluetooth bridge that lets Zwift or MyWhoosh and your Garmin use the same smart trainer at the same time.**
 
 Many trainers accept only one Bluetooth connection at a time, so you pick: ERG mode in the app, or power
@@ -11,9 +16,6 @@ new device that **several apps and bike computers can pair with at once**. Apps 
 
 **[Install it from your browser →](https://antomanc.github.io/TrainerBridge/)** No programming:
 an ESP32 board, a USB cable and Chrome or Edge.
-
-[![CI](https://github.com/antomanc/TrainerBridge/actions/workflows/ci.yml/badge.svg)](https://github.com/antomanc/TrainerBridge/actions)
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 > **Tested** on a classic ESP32 DevKit with a Decathlon Van Rysel D100, a Garmin Forerunner 970,
 > Zwift and MyWhoosh. Other Bluetooth FTMS trainers, Garmin Edge computers and FTMS apps should
@@ -54,6 +56,9 @@ TrainerBridge sits in between and gives everyone what they need from one trainer
 
 If the board isn't detected, install the USB driver for its chip (CP210x or CH340) and try
 another cable: many are charge-only.
+
+The firmware file is also attached to each [GitHub release](https://github.com/antomanc/TrainerBridge/releases).
+Download counts are on the [stats page](https://antomanc.github.io/stats/).
 
 ### From source
 
@@ -162,6 +167,21 @@ No. The bridge computes a flat-road speed from your power; Zwift uses its own co
 Add it as a *Smart Trainer* instead, which carries power, speed and distance. Follow
 [#4](https://github.com/antomanc/TrainerBridge/issues/4) for Edge 1030 and epix Gen 2.
 
+**Which trainers work?**
+Bluetooth trainers that speak FTMS (Fitness Machine Service). The Van Rysel D100 is the one that
+has been ridden; other FTMS trainers should work but are untested. Trainers that use only a
+proprietary protocol are not supported. See [Compatibility](#compatibility), and please report
+what you try.
+
+**Which ESP32 board do I need?**
+A classic ESP32 DevKit (ESP32-WROOM-32, often sold as "ESP32 DevKit V1"), about 5–10 €, and a USB
+data cable. ESP32-S2, S3, C3 and C6 boards are not supported yet.
+
+**Do I need ANT+, an account or an app?**
+No. Everything is Bluetooth, so your Garmin must support Bluetooth sensors, as recent Edge
+computers and sports watches do. There is no account and no internet connection: the board only
+talks Bluetooth to the trainer and your devices.
+
 ## Configure
 
 No configuration is needed. To change something, open the
@@ -230,6 +250,13 @@ clients at once, and FTMS success, failure, timeout and late-response cases. The
 radio, so hardware changes still need a ride on a real trainer:
 [→ docs/testing.md](docs/testing.md). See [CONTRIBUTING.md](CONTRIBUTING.md) and
 [CHANGELOG.md](CHANGELOG.md).
+
+## Also by the author
+
+Three Android apps, also open source (GPL-3.0), local-first and without an account:
+[Ameki](https://github.com/antomanc/ameki) (weather widgets),
+[Tameki](https://github.com/antomanc/tameki) (expenses and subscriptions) and
+[Kateki](https://github.com/antomanc/kateki) (calorie and macro tracker).
 
 ## License
 
