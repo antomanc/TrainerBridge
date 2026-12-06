@@ -103,6 +103,31 @@ TrainerBridge is most useful with trainers that accept **only one Bluetooth conn
 have no ANT+, like the D100: without it, the app and your Garmin can't both connect.
 Trainers that speak only proprietary protocols (no FTMS) are not supported.
 
+## TrainerBridge or QZ?
+
+[QZ (qdomyos-zwift)](https://github.com/cagnulein/qdomyos-zwift) is a much larger, mature open-source
+app (GPL-3.0) that also sits between your equipment and Zwift. It solves a wider problem, so it is
+often the better choice. In short:
+
+| | TrainerBridge | QZ |
+|---|---|---|
+| Runs on | A dedicated ESP32 board (about 5–10 €), flashed once from the browser | An app on Android, iOS, macOS or Linux, including a headless Raspberry Pi |
+| Price | Free, plus the board | Paid on the app stores; free if you build it yourself |
+| Equipment | Bluetooth FTMS trainers only | A long list of bikes, treadmills, ellipticals and rowers, many with proprietary Bluetooth protocols |
+| Gets data to a Garmin | Bluetooth: the Garmin pairs the bridge as a Smart Trainer, or as Power and Speed sensors, and records the ride itself (tested on a Forerunner 970) | ANT+ broadcast from an Android device that can transmit ANT+ (built in or a USB stick), a Bluetooth power sensor mode, or a FIT upload to Garmin Connect after the workout |
+| Extras | Virtual speed and distance for the Garmin; otherwise it only relays | Virtual gears, Zwift Click/Play, Peloton, workouts, GPX and video, Strava upload, and a lot more |
+| During the ride | Nothing to keep open | QZ keeps running on a phone, tablet, computer or Pi; on Android, battery settings can stop it in the background |
+
+**Use QZ** if your trainer or bike isn't a Bluetooth FTMS device, if you want virtual gears or any
+of its other features, or if you already have an Android device that can transmit ANT+.
+
+**Use TrainerBridge** if you have a single-connection Bluetooth FTMS trainer like the D100 and only
+want Zwift or MyWhoosh and your Garmin connected at the same time, from a small board that stays
+plugged in next to the trainer, with nothing else to set up or keep open.
+
+This comparison is based on QZ's README and FAQ as of December 2026; check
+[its docs](https://github.com/cagnulein/qdomyos-zwift/tree/master/docs/faq) for the current details.
+
 ## FAQ
 
 **How do I get Garmin Training Effect when I train with Zwift?**
