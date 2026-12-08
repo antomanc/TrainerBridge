@@ -14,7 +14,13 @@ VirtualSpeedModel::VirtualSpeedModel()
     _cumulativeRevs(0),
     _lastEventMs(0),
     _wheelRemainder(0.0f),
-    _lastUpdateMs(0)
+    _lastUpdateMs(0),
+    _cumulativeCrankRevs(0),
+    _lastCrankEventMs(0),
+    _lastCadenceUpdateMs(0),
+    _lastCadence05Rpm(0),
+    _crankRemainder(0.0f),
+    _hasCadenceSample(false)
 {
 }
 
@@ -123,6 +129,45 @@ uint16_t VirtualSpeedModel::getLastWheelEventTime2048() const
   return (uint16_t)(((uint64_t)_lastEventMs * 2048ULL) / 1000ULL);
 }
 
+uint16_t VirtualSpeedModel::getLastCrankEventTime1024() const
+{
+  return (uint16_t)(((uint64_t)_lastCrankEventMs * 1024ULL) / 1000ULL);
+}
+
+void VirtualSpeedModel::updateCadence(uint16_t cadence05Rpm, unsigned long nowMs)
+{
+  if (!_hasCadenceSample)
+  {
+    _hasCadenceSample = true;
+    _lastCadenceUpdateMs = nowMs;
+    _lastCadence05Rpm = cadence05Rpm;
+    return;
+  }
+
+  const unsigned long elapsedMs = nowMs - _lastCadenceUpdateMs;
+  _lastCadenceUpdateMs = nowMs;
+  const uint16_t previousCadence05Rpm = _lastCadence05Rpm;
+  _lastCadence05Rpm = cadence05Rpm;
+
+  if (elapsedMs == 0 || elapsedMs > 3000) return;
+
+  const float averageRpm = (float)(previousCadence05Rpm + cadence05Rpm) / 4.0f;
+  const float deltaRevs = averageRpm * (float)elapsedMs / 60000.0f;
+  if (deltaRevs <= 0.0f) return;
+
+  const float startingRemainder = _crankRemainder;
+  const float accumulatedRevs = startingRemainder + deltaRevs;
+  const uint32_t completedRevs = (uint32_t)accumulatedRevs;
+  if (completedRevs > 0)
+  {
+    const float crossingFraction = ((float)completedRevs - startingRemainder) / deltaRevs;
+    const unsigned long elapsedAtCrossing = (unsigned long)(crossingFraction * (float)elapsedMs + 0.5f);
+    _lastCrankEventMs = nowMs - (elapsedMs - elapsedAtCrossing);
+    _cumulativeCrankRevs = (uint16_t)(_cumulativeCrankRevs + completedRevs);
+  }
+  _crankRemainder = accumulatedRevs - (float)completedRevs;
+}
+
 void VirtualSpeedModel::stop(unsigned long nowMs)
 {
   _speedMps = 0.0f;
@@ -136,6 +181,12 @@ void VirtualSpeedModel::reset()
   _lastEventMs = 0;
   _wheelRemainder = 0.0f;
   _lastUpdateMs = 0;
+  _cumulativeCrankRevs = 0;
+  _lastCrankEventMs = 0;
+  _lastCadenceUpdateMs = 0;
+  _lastCadence05Rpm = 0;
+  _crankRemainder = 0.0f;
+  _hasCadenceSample = false;
 }
 
 float VirtualSpeedModel::getDistanceKm() const
