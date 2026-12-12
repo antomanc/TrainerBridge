@@ -15,6 +15,9 @@ public:
   // Brings the virtual wheel to an immediate stop.
   void stop(unsigned long nowMs);
 
+  // Integrates trainer cadence for CSC crank revolution notifications.
+  void updateCadence(uint16_t cadence05Rpm, unsigned long nowMs);
+
   // Resets revolutions, speed, and distance to zero.
   void reset();
 
@@ -22,9 +25,11 @@ public:
   float getSpeedMps() const { return _speedMps; }
   float getSpeedKmh() const { return _speedMps * 3.6f; }
   uint32_t getCumulativeRevs() const { return _cumulativeRevs; }
+  uint16_t getCumulativeCrankRevs() const { return _cumulativeCrankRevs; }
 
   // CSC Service (0x1816) uses 1/1024 second resolution (Garmin Speed Sensor standard)
   uint16_t getLastWheelEventTime1024() const;
+  uint16_t getLastCrankEventTime1024() const;
 
   // CPS Service (0x1818) uses 1/2048 second resolution
   uint16_t getLastWheelEventTime2048() const;
@@ -51,4 +56,10 @@ private:
   unsigned long _lastEventMs;
   float _wheelRemainder;
   unsigned long _lastUpdateMs;
+  uint16_t _cumulativeCrankRevs;
+  unsigned long _lastCrankEventMs;
+  unsigned long _lastCadenceUpdateMs;
+  uint16_t _lastCadence05Rpm;
+  float _crankRemainder;
+  bool _hasCadenceSample;
 };

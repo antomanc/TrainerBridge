@@ -59,10 +59,12 @@ Serial, are the only writers besides the automatic trainer choice. `name`, `virt
      has accepted them.
 2. **Cycling Speed and Cadence (CSC `0x1816`)**
    - `0x2A5B` CSC Measurement: cumulative wheel revolutions and last wheel event time
-     (1/1024 s), what Garmin expects from a wheel speed sensor.
+     (1/1024 s), plus estimated crank revolutions and crank event time from the trainer's
+     reported cadence.
    - `0x2A5C` CSC Feature and `0x2A5D` Sensor Location.
 3. **Cycling Power Service (CPS `0x1818`)**
-   - `0x2A63` Cycling Power Measurement: instantaneous power in watts.
+   - `0x2A63` Cycling Power Measurement: instantaneous power in watts, wheel data and crank
+     revolution data derived from trainer cadence when available.
 
 ## Control Point
 

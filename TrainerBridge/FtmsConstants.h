@@ -96,6 +96,11 @@ static constexpr uint16_t FTMS_IBD_FLAG_TOTAL_DISTANCE     = 0x0010;
 static constexpr uint16_t FTMS_IBD_FLAG_RESISTANCE_LEVEL   = 0x0020;
 static constexpr uint16_t FTMS_IBD_FLAG_INST_POWER         = 0x0040;
 
+static constexpr uint16_t CPS_MEASUREMENT_FLAG_WHEEL_REV_DATA = 0x0010;
+static constexpr uint16_t CPS_MEASUREMENT_FLAG_CRANK_REV_DATA = 0x0020;
+static constexpr uint32_t CPS_FEATURE_WHEEL_REV_DATA = 0x00000004;
+static constexpr uint32_t CPS_FEATURE_CRANK_REV_DATA = 0x00000008;
+
 // =====================================================
 // CYCLING SPEED & CADENCE (CSC 0x1816) FLAGS
 // =====================================================

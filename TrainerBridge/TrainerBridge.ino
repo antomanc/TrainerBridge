@@ -356,48 +356,47 @@ static void notifySubscribed(
   }
 }
 
-static void notifyGarminCyclingPower(int16_t watts)
+static void notifyGarminCyclingPower(int16_t watts, bool hasCadence)
 {
   if (virtualCpsMeasurementChr == nullptr) return;
 
+  uint8_t cp[14];
+  uint16_t flags = 0;
+  writeS16(cp, 2, watts);
+  size_t len = 4;
   if (cfgVirtualSpeed)
   {
-    // Cycling Power Measurement (0x2A63):
-    // Flags 0x0010 = Instantaneous Power + Wheel Revolution Data
-    uint8_t cp[10];
-    writeU16(cp, 0, 0x0010);
-    writeS16(cp, 2, watts);
-    writeU32(cp, 4, virtualSpeedModel.getCumulativeRevs());
-    writeU16(cp, 8, virtualSpeedModel.getLastWheelEventTime2048());
-
-    notifySubscribed(virtualCpsMeasurementChr, cpsSubscribers, cp, sizeof(cp));
+    flags |= CPS_MEASUREMENT_FLAG_WHEEL_REV_DATA;
+    writeU32(cp, len, virtualSpeedModel.getCumulativeRevs());
+    writeU16(cp, len + 4, virtualSpeedModel.getLastWheelEventTime2048());
+    len += 6;
   }
-  else
+  if (hasCadence)
   {
-    uint8_t cp[4];
-    writeU16(cp, 0, 0x0000);
-    writeS16(cp, 2, watts);
-
-    notifySubscribed(virtualCpsMeasurementChr, cpsSubscribers, cp, sizeof(cp));
+    flags |= CPS_MEASUREMENT_FLAG_CRANK_REV_DATA;
+    writeU16(cp, len, virtualSpeedModel.getCumulativeCrankRevs());
+    writeU16(cp, len + 2, virtualSpeedModel.getLastCrankEventTime1024());
+    len += 4;
   }
-
-  packetsToGarmin++;
+  writeU16(cp, 0, flags);
+  notifySubscribed(virtualCpsMeasurementChr, cpsSubscribers, cp, len);
 }
 
-static void notifyGarminCyclingSpeed()
+static void notifyGarminCyclingSpeed(bool hasCadence)
 {
   if (virtualCscMeasurementChr == nullptr || !cfgSpeedSensor || !cfgVirtualSpeed) return;
 
-  // CSC Measurement (0x2A5B): 7 bytes
-  // Byte 0: Flags (0x01 = Wheel Revolution Data Present)
-  // Bytes 1..4: Cumulative Wheel Revolutions (uint32)
-  // Bytes 5..6: Last Wheel Event Time in 1/1024s resolution (uint16)
-  uint8_t csc[7];
-  csc[0] = CSC_MEASUREMENT_WHEEL_REV_PRESENT; // 0x01
+  uint8_t csc[11];
+  csc[0] = CSC_MEASUREMENT_WHEEL_REV_PRESENT;
   writeU32(csc, 1, virtualSpeedModel.getCumulativeRevs());
   writeU16(csc, 5, virtualSpeedModel.getLastWheelEventTime1024());
-
-  notifySubscribed(virtualCscMeasurementChr, cscSubscribers, csc, sizeof(csc));
+  if (hasCadence)
+  {
+    csc[0] |= CSC_MEASUREMENT_CRANK_REV_PRESENT;
+    writeU16(csc, 7, virtualSpeedModel.getCumulativeCrankRevs());
+    writeU16(csc, 9, virtualSpeedModel.getLastCrankEventTime1024());
+  }
+  notifySubscribed(virtualCscMeasurementChr, cscSubscribers, csc, hasCadence ? 11 : 7);
 }
 
 static void notifyAppIndoorBikeData(int16_t watts, bool hasCadence = false, uint16_t cadence05Rpm = 0)
@@ -457,8 +456,8 @@ static void notifyAppIndoorBikeData(int16_t watts, bool hasCadence = false, uint
 
 static void notifyBoth(int16_t watts, bool hasCadence = false, uint16_t cadence05Rpm = 0)
 {
-  notifyGarminCyclingPower(watts);
-  notifyGarminCyclingSpeed();
+  notifyGarminCyclingPower(watts, hasCadence);
+  notifyGarminCyclingSpeed(hasCadence);
   notifyAppIndoorBikeData(watts, hasCadence, cadence05Rpm);
 }
 
@@ -716,6 +715,10 @@ static void realIndoorBikeDataCallback(
   if (cfgVirtualSpeed)
   {
     virtualSpeedModel.update(filteredWatts, now);
+  }
+  if (hasCadence)
+  {
+    virtualSpeedModel.updateCadence(cadence05Rpm, now);
   }
   if (filteredWatts > 0 && !ftmsStartedNotified)
   {
@@ -1487,11 +1490,11 @@ static void setupCyclingPowerService()
   virtualCpsMeasurementChr->setCallbacks(&genericCallbacks);
 
   // Cycling Power Feature 0x2A65:
-  // Bit 2 = 1 (Wheel Revolution Data Supported)
+  // Bits 2 and 3 = wheel and crank revolution data supported.
   // Bits 20-21 = 0b01 (Not for use in a distributed system)
-  // Value: 0x00100004
   uint8_t cpFeature[4];
-  writeU32(cpFeature, 0, 0x00100004);
+  writeU32(cpFeature, 0, 0x00100000 | CPS_FEATURE_CRANK_REV_DATA |
+                         (cfgVirtualSpeed ? CPS_FEATURE_WHEEL_REV_DATA : 0));
   virtualCpsFeatureChr->setValue(cpFeature, sizeof(cpFeature));
 
   // Sensor location: SENSOR_LOCATION_OTHER (0x00) prevents erroneous pedal calibration popups
@@ -1502,7 +1505,7 @@ static void setupCyclingPowerService()
   if (cfgVirtualSpeed)
   {
     uint8_t cpInitial[10] = {0};
-    writeU16(cpInitial, 0, 0x0010); // flags: Wheel Revolution Data present
+    writeU16(cpInitial, 0, CPS_MEASUREMENT_FLAG_WHEEL_REV_DATA); // flags: Wheel Revolution Data present
     virtualCpsMeasurementChr->setValue(cpInitial, sizeof(cpInitial));
   }
   else
@@ -1528,9 +1531,9 @@ static void setupCyclingSpeedAndCadenceService()
 
   virtualCscMeasurementChr->setCallbacks(&genericCallbacks);
 
-  // CSC Feature 0x2A5C: Wheel Revolution Data Supported (bit 0 = 1)
+  // CSC Feature 0x2A5C: Wheel and Crank Revolution Data Supported.
   uint8_t cscFeature[2];
-  writeU16(cscFeature, 0, CSC_FEATURE_WHEEL_REV_DATA); // 0x0001
+  writeU16(cscFeature, 0, CSC_FEATURE_WHEEL_REV_DATA | CSC_FEATURE_CRANK_REV_DATA);
   virtualCscFeatureChr->setValue(cscFeature, sizeof(cscFeature));
 
   // Sensor Location 0x2A5D: Other (0x00)

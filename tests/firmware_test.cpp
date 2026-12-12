@@ -176,17 +176,80 @@ static void deliversNotificationsOnlyToSubscribedClients() {
 }
 
 static void forwardsCadenceWhenPresent() {
+  virtualSpeedModel.reset();
   clearDeliveries();
   // Flags 0x0044: Instantaneous Speed (bit 0 clear) + Instantaneous Cadence (0x04) + Instantaneous Power (0x40)
   // Speed = 0, Cadence = 180 (90.0 rpm in 0.5 rpm units), Power = 200 W
   uint8_t telemetry[]={0x44,0x00, 0x00,0x00, 180,0x00, 200,0x00};
+  const auto start=testNow;
   realIndoorBikeDataCallback(nullptr,telemetry,sizeof(telemetry),true);
-  CHECK(virtualIndoorBikeDataChr->notifications.size()==2);
+  testNow+=250;
+  realIndoorBikeDataCallback(nullptr,telemetry,sizeof(telemetry),true);
+  testNow+=250;
+  realIndoorBikeDataCallback(nullptr,telemetry,sizeof(telemetry),true);
+  testNow+=250;
+  realIndoorBikeDataCallback(nullptr,telemetry,sizeof(telemetry),true);
+  CHECK(virtualIndoorBikeDataChr->notifications.size()==8);
   const auto& pkt=virtualIndoorBikeDataChr->notifications[0].bytes;
   CHECK(pkt.size()==11);
   CHECK(readU16(pkt.data(),0)==(FTMS_IBD_FLAG_INST_CADENCE|FTMS_IBD_FLAG_TOTAL_DISTANCE|FTMS_IBD_FLAG_INST_POWER));
   CHECK(readU16(pkt.data(),4)==180);
   CHECK(readS16(pkt.data(),9)==200);
+
+  CHECK(virtualCscMeasurementChr->notifications.size()==8);
+  CHECK(virtualCpsMeasurementChr->notifications.size()==8);
+  // At 90 rpm the first revolution ends 667 ms after the first sample.
+  const uint16_t eventTime=uint16_t((start+667)*1024ULL/1000);
+  const auto& csc=virtualCscMeasurementChr->notifications[6].bytes;
+  CHECK(csc.size()==11);
+  CHECK(csc[0]==(CSC_MEASUREMENT_WHEEL_REV_PRESENT|CSC_MEASUREMENT_CRANK_REV_PRESENT));
+  CHECK(readU16(csc.data(),7)==1);
+  CHECK(readU16(csc.data(),9)==eventTime);
+
+  const auto& cps=virtualCpsMeasurementChr->notifications[6].bytes;
+  CHECK(cps.size()==14);
+  CHECK(readU16(cps.data(),0)==(CPS_MEASUREMENT_FLAG_WHEEL_REV_DATA|CPS_MEASUREMENT_FLAG_CRANK_REV_DATA));
+  CHECK(readU16(cps.data(),10)==1);
+  CHECK(readU16(cps.data(),12)==eventTime);
+}
+
+static void omitsCrankFieldsWhenCadenceDisappears() {
+  clearDeliveries();
+  uint8_t telemetry[]={0x40,0,0,0,200,0};
+  testNow+=250;
+  realIndoorBikeDataCallback(nullptr,telemetry,sizeof(telemetry),true);
+  const auto& csc=virtualCscMeasurementChr->notifications.at(0).bytes;
+  const auto& cps=virtualCpsMeasurementChr->notifications.at(0).bytes;
+  CHECK(csc.size()==7 && csc[0]==0x01);
+  CHECK(cps.size()==10 && readU16(cps.data(),0)==0x10);
+}
+
+static void relaysCrankWithoutVirtualWheel() {
+  cfgVirtualSpeed=false;
+  clearDeliveries();
+  notifyBoth(200,true,180);
+  const auto& cps=virtualCpsMeasurementChr->notifications.at(0).bytes;
+  CHECK(cps.size()==8 && readU16(cps.data(),0)==0x20);
+  CHECK(readU16(cps.data(),4)==1);
+  CHECK(readU16(cps.data(),6)==virtualSpeedModel.getLastCrankEventTime1024());
+  CHECK(virtualCscMeasurementChr->notifications.empty());
+  notifyBoth(200);
+  CHECK(virtualCpsMeasurementChr->notifications.back().bytes==Bytes({0,0,200,0}));
+  cfgVirtualSpeed=true;
+}
+
+static void skipsCrankRevolutionsDuringTelemetryGaps() {
+  VirtualSpeedModel model;
+  model.updateCadence(120,0);
+  model.updateCadence(120,1500);
+  CHECK(model.getCumulativeCrankRevs()==1);
+  model.stop(1600);
+  model.updateCadence(120,2600);
+  model.updateCadence(120,3100);
+  CHECK(model.getCumulativeCrankRevs()==1);
+  CHECK(model.getLastCrankEventTime1024()==1024);
+  model.updateCadence(120,3100+POWER_STALE_TIMEOUT_MS);
+  CHECK(model.getCumulativeCrankRevs()==1);
 }
 
 static void staleWatchdogZeroesPowerWithoutStoppingStatus() {
@@ -654,6 +717,9 @@ int main() {
     T(sendsIdenticalTelemetryToEverySubscriber),
     T(deliversNotificationsOnlyToSubscribedClients),
     T(forwardsCadenceWhenPresent),
+    T(omitsCrankFieldsWhenCadenceDisappears),
+    T(relaysCrankWithoutVirtualWheel),
+    T(skipsCrankRevolutionsDuringTelemetryGaps),
     T(staleWatchdogZeroesPowerWithoutStoppingStatus),
     T(rejectsTruncatedTelemetry),
     T(answersControlAndResetLocally),

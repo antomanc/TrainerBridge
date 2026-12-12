@@ -11,6 +11,7 @@ Many trainers accept only one Bluetooth connection at a time, so you pick: ERG m
 and speed on your Garmin. TrainerBridge connects to the trainer once and re-publishes it as a
 new device that **several apps and bike computers can pair with at once**. Apps keep full control
 (ERG, simulation grade), and Garmin gets power, speed and distance without GPS or extra sensors.
+Cadence is relayed too when the trainer reports it.
 
 <p align="center"><img src="docs/how-it-works.svg" alt="The trainer connects once to TrainerBridge on an ESP32, which re-publishes it to Zwift for control and to a Garmin for power, speed and distance" width="100%"></p>
 
@@ -85,8 +86,9 @@ Then pair your devices with **TrainerBridge-XXXX** (the last four characters dif
 board):
 
 **Garmin Edge or watch**: *Settings > Sensors > Add Sensor > Smart Trainer*, pick
-TrainerBridge-XXXX. You get power, speed and distance over one connection. If asked for a wheel
-size, use **2096 mm**. (Alternatively, add it as a *Speed/Cadence* sensor and a *Power* sensor.)
+TrainerBridge-XXXX. You get power, speed and distance over one connection, plus cadence when the
+trainer reports it. If asked for a wheel size, use **2096 mm**. (Alternatively, add it as a
+*Speed/Cadence* sensor and a *Power* sensor.)
 
 **Zwift, MyWhoosh**: in the pairing screen, choose TrainerBridge-XXXX for both
 **Controllable** and **Power Source**.
