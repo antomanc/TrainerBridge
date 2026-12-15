@@ -179,7 +179,7 @@ void VirtualSpeedModel::updateCadence(uint16_t cadence05Rpm, unsigned long nowMs
   const uint16_t previousCadence05Rpm = _lastCadence05Rpm;
   _lastCadence05Rpm = cadence05Rpm;
 
-  if (elapsedMs == 0 || elapsedMs > 3000) return;
+  if (elapsedMs == 0 || elapsedMs >= POWER_STALE_TIMEOUT_MS) return;
 
   const float averageRpm = (float)(previousCadence05Rpm + cadence05Rpm) / 4.0f;
   const float deltaRevs = averageRpm * (float)elapsedMs / 60000.0f;
@@ -202,6 +202,9 @@ void VirtualSpeedModel::stop(unsigned long nowMs)
 {
   _speedMps = 0.0f;
   _lastUpdateMs = nowMs;
+  // Preserve cumulative counters, but never integrate across a disconnect.
+  _hasCadenceSample = false;
+  _crankRemainder = 0.0f;
 }
 
 void VirtualSpeedModel::reset()
