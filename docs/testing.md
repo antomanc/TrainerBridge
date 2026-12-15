@@ -25,9 +25,11 @@ ESP32 core and NimBLE-Arduino, which is the API compatibility check.
   erases them.
 - Connecting: subscriptions, Request Control sent to the trainer, its reply not forwarded.
 - Two clients: identical CPS, CSC and FTMS telemetry; advertising pauses at two clients.
-- Cadence: crank counts and timestamps in CSC and CPS, missing cadence, telemetry gaps
-  and CPS without virtual speed.
-- Control Point: local Request Control, Reset and Start answers, Start forwarded to the
+- Cadence and speed source: crank counts and timestamps in CSC and CPS, missing cadence,
+  telemetry gaps, CPS without virtual speed, and optional trainer speed/distance relay
+  (with virtual fallback, zero-speed fallback, monotonic wheel revolutions and timestamps).
+- Control Point: Request Control forwarded until the trainer grants control (with retries)
+  and answered locally once acquired; local Reset and Start answers, Start forwarded to the
   trainer; ERG and simulation forwarded, with the response sent only to the sender;
   mismatched, failed, timed-out and late responses; a response that arrives before the
   trainer write returns; empty and oversized writes; failures not broadcast to other clients.
@@ -58,9 +60,11 @@ NimBLE upgrade. It needs an ESP32, a trainer, a Garmin and an app.
 5. **Control**: ERG target, simulation grade, Start/Stop and Reset against the real trainer.
    Resistance changes, and only the sending app gets the response. Disconnect each side while
    a command is pending, and repeat after a trainer reconnect.
-6. **Cadence**: with a trainer that reports cadence, compare RPM on a paired watch with
-   the trainer at a steady cadence, then coast and resume. Check for spikes after a reconnect.
-   With a trainer that omits cadence, check that a separate cadence sensor still works.
+6. **Cadence and speed source**: with a trainer that reports cadence, compare RPM on a paired
+   watch with the trainer at a steady cadence, then coast and resume. Check for spikes after a
+   reconnect. With a trainer that omits cadence, check that a separate cadence sensor still works.
+   Switch `speed_source` between `virtual` and `trainer` from the web page and verify speed,
+   distance and reconnect continuity on the watch.
 
 ## History
 

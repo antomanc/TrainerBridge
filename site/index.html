@@ -338,8 +338,16 @@ code { font-size: 0.92em; background: var(--accent-soft); padding: 1px 5px; bord
           <input type="number" id="cfg-scale" min="0.5" max="2" step="0.01">
           <span class="hint">Multiplies the trainer’s watts. 1.00 = unchanged.</span>
         </div>
+        <fieldset class="field">
+          <legend>Speed and distance</legend>
+          <div class="radios">
+            <label><input type="radio" name="speed-mode" value="virtual"> Virtual from power (recommended)</label>
+            <label><input type="radio" name="speed-mode" value="trainer"> From trainer</label>
+            <label><input type="radio" name="speed-mode" value="off"> Off</label>
+          </div>
+          <span class="hint" id="cfg-speed-hint"></span>
+        </fieldset>
         <div class="field">
-          <label class="check"><input type="checkbox" id="cfg-vspeed"> Virtual speed and distance</label>
           <label class="check"><input type="checkbox" id="cfg-csc"> Speed sensor for Garmin</label>
         </div>
         <div class="row">
@@ -491,6 +499,18 @@ fetch("firmware/manifest.json", { cache: "no-store" })
   }
   document.querySelectorAll("input[name=mode]").forEach(r => r.addEventListener("change", showMode));
 
+  const speedHints = {
+    virtual: "Estimates flat-road speed from your watts. Works consistently on every trainer, including in ERG mode.",
+    trainer: "Uses the speed and distance reported by your trainer, falling back to the virtual model if missing.",
+    off: "Does not send speed or distance. Pick this if you already have a wheel speed sensor on your bike."
+  };
+  function showSpeedMode() {
+    const sm = document.querySelector("input[name=speed-mode]:checked").value;
+    $("cfg-speed-hint").textContent = speedHints[sm];
+    $("cfg-csc").disabled = sm === "off";
+  }
+  document.querySelectorAll("input[name=speed-mode]").forEach(r => r.addEventListener("change", showSpeedMode));
+
   function fill(cfg) {
     current = cfg;
     const mode = cfg.trainer_name ? "name" : (cfg.trainer_mac && cfg.trainer_mac_pinned === "yes" ? "mac" : "auto");
@@ -504,9 +524,11 @@ fetch("firmware/manifest.json", { cache: "no-store" })
     $("cfg-mass").value = cfg.mass_kg;
     $("cfg-wheel").value = cfg.wheel_mm;
     $("cfg-scale").value = cfg.power_scale;
-    $("cfg-vspeed").checked = cfg.virtual_speed === "on";
+    const sm = cfg.virtual_speed === "on" ? (cfg.speed_source === "trainer" ? "trainer" : "virtual") : "off";
+    document.querySelector(`input[name=speed-mode][value=${sm}]`).checked = true;
     $("cfg-csc").checked = cfg.speed_sensor === "on";
     showMode();
+    showSpeedMode();
   }
 
   async function connect() {
@@ -556,8 +578,10 @@ fetch("firmware/manifest.json", { cache: "no-store" })
     }
     if ($("cfg-name").value.trim() !== (current.name || "")) cmds.push(`set name ${$("cfg-name").value.trim()}`);
     num("cfg-mass", "mass_kg", 1); num("cfg-wheel", "wheel_mm", 0); num("cfg-scale", "power_scale", 2);
-    const vs = $("cfg-vspeed").checked ? "on" : "off", cs = $("cfg-csc").checked ? "on" : "off";
+    const sm = document.querySelector("input[name=speed-mode]:checked").value;
+    const vs = sm === "off" ? "off" : "on", cs = $("cfg-csc").checked ? "on" : "off";
     if (vs !== current.virtual_speed) cmds.push(`set virtual_speed ${vs}`);
+    if (sm !== "off" && "speed_source" in current && sm !== current.speed_source) cmds.push(`set speed_source ${sm}`);
     if (cs !== current.speed_sensor) cmds.push(`set speed_sensor ${cs}`);
     if (!cmds.length) { log("Nothing changed."); return; }
 

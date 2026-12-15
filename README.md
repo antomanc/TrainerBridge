@@ -11,8 +11,8 @@ Many trainers accept only one Bluetooth connection at a time, so you pick: ERG m
 and speed on your Garmin. TrainerBridge connects to the trainer once and re-publishes it as a
 new device that **several apps and bike computers can pair with at once**. Apps keep full control
 (ERG, simulation grade), and Garmin gets power, speed and distance without GPS or extra sensors.
-Trainer-reported speed and distance are relayed when available, with the virtual model as a
-fallback; cadence is relayed when the trainer reports it.
+Cadence is relayed too when the trainer reports it; trainer-reported speed and distance can
+optionally be used instead of the virtual model (`speed_source=trainer`).
 
 <p align="center"><img src="docs/how-it-works.svg" alt="The trainer connects once to TrainerBridge on an ESP32, which re-publishes it to Zwift for control and to a Garmin for power, speed and distance" width="100%"></p>
 

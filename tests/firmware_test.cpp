@@ -284,6 +284,17 @@ static void forwardsTrainerSpeedAndDistanceWhenPresent() {
   testNow=2000;
   // 30.00 km/h, 90 rpm, 1234 m total distance, and 200 W.
   uint8_t telemetry[]={0x54,0x00, 0xB8,0x0B, 180,0x00, 0xD2,0x04,0x00, 200,0x00};
+
+  // Default speed_source=virtual ignores trainer speed/distance and models from watts.
+  CHECK(!cfgTrainerSpeed);
+  realIndoorBikeDataCallback(nullptr,telemetry,sizeof(telemetry),true);
+  CHECK(virtualSpeedModel.getDistanceMeters()==0);
+  CHECK(virtualSpeedModel.getSpeedKmh()>32.0f);
+
+  // With speed_source=trainer enabled, trainer speed and distance are relayed.
+  virtualSpeedModel.reset();
+  clearDeliveries();
+  cfgTrainerSpeed=true;
   realIndoorBikeDataCallback(nullptr,telemetry,sizeof(telemetry),true);
 
   const auto& app=virtualIndoorBikeDataChr->notifications[0].bytes;
@@ -298,6 +309,64 @@ static void forwardsTrainerSpeedAndDistanceWhenPresent() {
   CHECK(readU32(cps.data(),4)==588);
   const auto& csc=virtualCscMeasurementChr->notifications[0].bytes;
   CHECK(readU32(csc.data(),1)==588);
+  cfgTrainerSpeed=false;
+}
+
+static void keepsWheelCountersMonotonicAcrossTrainerResetsAndSubRevSteps() {
+  VirtualSpeedModel model;
+  // Start at 100 m (47.71 revs with 2.096 m wheel).
+  model.update(200, 1000, true, 1800, true, 100);
+  CHECK(model.getCumulativeRevs()==47);
+  uint16_t t1=model.getLastWheelEventTime1024();
+
+  // +1 m crosses revolution 48: timestamp must advance.
+  model.update(200, 1250, true, 1800, true, 101);
+  CHECK(model.getCumulativeRevs()==48);
+  uint16_t t2=model.getLastWheelEventTime1024();
+  CHECK((uint16_t)(t2-t1)>0 && (uint16_t)(t2-t1)<1024);
+
+  // +1 m (102 m -> 48.66 revs) does NOT complete a revolution, even if speed drops:
+  // wheel event time must remain unchanged (never advance or move backward).
+  model.update(180, 1500, true, 1400, true, 102);
+  CHECK(model.getCumulativeRevs()==48);
+  CHECK(model.getLastWheelEventTime1024()==t2);
+
+  // Trainer resets odometer to 0 mid-ride, then rides 5 m: counters must keep going up.
+  const uint32_t revsBeforeReset=model.getCumulativeRevs();
+  const uint32_t distBeforeReset=model.getDistanceMeters();
+  model.update(200, 1750, true, 2500, true, 0);
+  CHECK(model.getCumulativeRevs()==revsBeforeReset);
+  CHECK(model.getDistanceMeters()==distBeforeReset);
+  model.update(200, 2000, true, 2500, true, 5);
+  CHECK(model.getCumulativeRevs()>revsBeforeReset);
+  CHECK(model.getDistanceMeters()==distBeforeReset+5);
+
+  // Trainer disconnects (stop) and reconnects with odometer at 0: re-baselines cleanly.
+  const uint32_t revsBeforeStop=model.getCumulativeRevs();
+  const uint32_t distBeforeStop=model.getDistanceMeters();
+  model.stop(2250);
+  model.update(200, 3000, true, 2500, true, 0);
+  CHECK(model.getCumulativeRevs()==revsBeforeStop);
+  model.update(200, 3250, true, 2500, true, 3);
+  CHECK(model.getCumulativeRevs()>revsBeforeStop);
+  CHECK(model.getDistanceMeters()==distBeforeStop+3);
+}
+
+static void fallsBackToVirtualWhenTrainerSpeedIsZeroOrAbsent() {
+  VirtualSpeedModel model;
+  // Trainer sends speed field = 0 while rider is pedalling at 200 W: fall back to virtual model.
+  model.update(200, 1000, true, 0, false, 0);
+  CHECK(model.getSpeedKmh()>30.0f);
+
+  // When watts drop to 0 and trainer reports speed 0, speed goes to 0 cleanly.
+  model.update(0, 1250, true, 0, false, 0);
+  CHECK(model.getSpeedMps()==0.0f);
+
+  // Speed present (36.00 km/h = 10 m/s), distance absent: integrates distance from trainer speed.
+  model.reset();
+  model.update(200, 1000, true, 3600, false, 0);
+  model.update(200, 2000, true, 3600, false, 0);
+  CHECK(model.getDistanceMeters()==10);
 }
 
 static void staleWatchdogZeroesPowerWithoutStoppingStatus() {
@@ -691,6 +760,11 @@ static void serialSetSavesValidatesAndApplies() {
   CHECK(std::string(settings.get().deviceName)=="Antonio Bike");
   CHECK(std::string(deviceName)=="TrainerBridge-A1B2");
 
+  executeSerialCommand("set speed_source trainer");
+  CHECK(settings.get().trainerSpeed && cfgTrainerSpeed);
+  executeSerialCommand("set speed_source auto");
+  CHECK(settings.get().trainerSpeed && cfgTrainerSpeed);
+
   executeSerialCommand("set speed_sensor off");
   CHECK(!settings.get().speedSensor && cfgSpeedSensor);
   executeSerialCommand("set speed_sensor maybe");
@@ -718,7 +792,7 @@ static void serialSetSavesValidatesAndApplies() {
 static void settingsSurviveRebootAndResetErasesThem() {
   SettingsStore afterReboot; afterReboot.load();
   CHECK(std::fabs(afterReboot.get().powerScale-1.10f)<0.001f);
-  CHECK(afterReboot.get().wheelMm==2105 && !afterReboot.get().speedSensor);
+  CHECK(afterReboot.get().wheelMm==2105 && !afterReboot.get().speedSensor && afterReboot.get().trainerSpeed);
   CHECK(std::string(afterReboot.get().deviceName)=="Antonio Bike");
   CHECK(std::string(afterReboot.get().trainerName)=="Rysel");
 
@@ -726,7 +800,7 @@ static void settingsSurviveRebootAndResetErasesThem() {
   executeSerialCommand("reset");
   CHECK(restartCalls==restarts+1 && Preferences::store["trainerbridge"].empty());
   SettingsStore fresh; fresh.load();
-  CHECK(fresh.get().powerScale==DEFAULT_POWER_SCALE && fresh.get().trainerName[0]==0);
+  CHECK(fresh.get().powerScale==DEFAULT_POWER_SCALE && fresh.get().trainerName[0]==0 && !fresh.get().trainerSpeed);
 }
 
 static void queueCoalescesPerClient() {
@@ -767,6 +841,8 @@ int main() {
     T(deliversNotificationsOnlyToSubscribedClients),
     T(forwardsCadenceWhenPresent),
     T(forwardsTrainerSpeedAndDistanceWhenPresent),
+    T(keepsWheelCountersMonotonicAcrossTrainerResetsAndSubRevSteps),
+    T(fallsBackToVirtualWhenTrainerSpeedIsZeroOrAbsent),
     T(omitsCrankFieldsWhenCadenceDisappears),
     T(relaysCrankWithoutVirtualWheel),
     T(skipsCrankRevolutionsDuringTelemetryGaps),

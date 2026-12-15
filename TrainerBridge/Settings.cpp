@@ -15,6 +15,7 @@ static constexpr char KEY_POWER_SCALE[] = "power_scale";
 static constexpr char KEY_MASS[] = "mass_kg";
 static constexpr char KEY_WHEEL[] = "wheel_mm";
 static constexpr char KEY_VIRTUAL_SPEED[] = "virtual_speed";
+static constexpr char KEY_SPEED_SOURCE[] = "speed_source";
 static constexpr char KEY_SPEED_SENSOR[] = "speed_sensor";
 static constexpr char KEY_TRAINER_PINNED[] = "trainer_pinned"; // internal, not settable
 
@@ -57,6 +58,7 @@ BridgeSettings SettingsStore::defaults()
   s.massKg = VIRTUAL_TOTAL_MASS_KG;
   s.wheelMm = (uint16_t)(VIRTUAL_WHEEL_CIRCUMFERENCE_M * 1000.0f + 0.5f);
   s.virtualSpeed = ENABLE_VIRTUAL_SPEED;
+  s.trainerSpeed = USE_TRAINER_SPEED;
   s.speedSensor = ENABLE_CSC_SERVICE;
   return s;
 }
@@ -96,6 +98,21 @@ bool SettingsStore::parseBool(const char *in, bool &out)
   return false;
 }
 
+bool SettingsStore::parseSpeedSource(const char *in, bool &useTrainer)
+{
+  if (!strcasecmp(in, "virtual"))
+  {
+    useTrainer = false;
+    return true;
+  }
+  if (!strcasecmp(in, "trainer"))
+  {
+    useTrainer = true;
+    return true;
+  }
+  return false;
+}
+
 void SettingsStore::load()
 {
   _s = defaults();
@@ -126,6 +143,7 @@ void SettingsStore::load()
   if (prefs.isKey(KEY_MASS)) _s.massKg = prefs.getFloat(KEY_MASS, _s.massKg);
   if (prefs.isKey(KEY_WHEEL)) _s.wheelMm = prefs.getUShort(KEY_WHEEL, _s.wheelMm);
   if (prefs.isKey(KEY_VIRTUAL_SPEED)) _s.virtualSpeed = prefs.getBool(KEY_VIRTUAL_SPEED, _s.virtualSpeed);
+  if (prefs.isKey(KEY_SPEED_SOURCE)) _s.trainerSpeed = prefs.getBool(KEY_SPEED_SOURCE, _s.trainerSpeed);
   if (prefs.isKey(KEY_SPEED_SENSOR)) _s.speedSensor = prefs.getBool(KEY_SPEED_SENSOR, _s.speedSensor);
   prefs.end();
 }
@@ -190,6 +208,11 @@ SetResult SettingsStore::set(const char *key, const char *value)
     else if (!parseBool(value, next.virtualSpeed)) return SetResult::INVALID_VALUE;
     needsReboot = true;
   }
+  else if (!strcmp(key, KEY_SPEED_SOURCE))
+  {
+    if (clear) next.trainerSpeed = def.trainerSpeed;
+    else if (!parseSpeedSource(value, next.trainerSpeed)) return SetResult::INVALID_VALUE;
+  }
   else if (!strcmp(key, KEY_SPEED_SENSOR))
   {
     if (clear) next.speedSensor = def.speedSensor;
@@ -217,6 +240,7 @@ SetResult SettingsStore::set(const char *key, const char *value)
     else if (!strcmp(key, KEY_MASS)) prefs.putFloat(key, next.massKg);
     else if (!strcmp(key, KEY_WHEEL)) prefs.putUShort(key, next.wheelMm);
     else if (!strcmp(key, KEY_VIRTUAL_SPEED)) prefs.putBool(key, next.virtualSpeed);
+    else if (!strcmp(key, KEY_SPEED_SOURCE)) prefs.putBool(key, next.trainerSpeed);
     else if (!strcmp(key, KEY_SPEED_SENSOR)) prefs.putBool(key, next.speedSensor);
     prefs.end();
   }
@@ -271,8 +295,12 @@ bool SettingsStore::selfCheck()
 {
   char mac[18];
   bool b = false;
+  bool useTrainer = false;
   return parseMac("AA:bb:0C:dd:EE:ff", mac) && !strcmp(mac, "aa:bb:0c:dd:ee:ff") &&
          !parseMac("aa:bb:cc:dd:ee", mac) && !parseMac("aa-bb-cc-dd-ee-ff", mac) &&
          !parseMac("gg:bb:cc:dd:ee:ff", mac) &&
-         parseBool("ON", b) && b && parseBool("off", b) && !b && !parseBool("maybe", b);
+         parseBool("ON", b) && b && parseBool("off", b) && !b && !parseBool("maybe", b) &&
+         parseSpeedSource("trainer", useTrainer) && useTrainer &&
+         parseSpeedSource("virtual", useTrainer) && !useTrainer &&
+         !parseSpeedSource("other", useTrainer);
 }

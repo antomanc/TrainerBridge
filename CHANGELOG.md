@@ -13,8 +13,15 @@ All notable changes to this project are documented here. The format follows
   (`config`, `set <key> <value>`, `forget`, `reset`, `reboot`) or the web page (Web Serial):
   trainer MAC or name, Bluetooth name, power scale, rider + bike mass, wheel circumference,
   virtual speed, speed sensor. A saved value wins over `Config.h`.
+- Optional trainer speed and distance relay (`speed_source=trainer`, configurable from the web
+  page or serial console), keeping the flat-road virtual model (`virtual`) as the default and
+  fallback for missing fields.
 - Every TrainerBridge advertises a marker (manufacturer data `0xFFFF "TB"`) so bridges never
   connect to each other.
+
+### Fixed
+- Forward app `Request Control` commands to the trainer until control has actually been granted,
+  and retry the initial `Request Control` on write failure or timeout.
 
 ### Changed
 - The default Bluetooth name is `TrainerBridge-XXXX` (last digits of the ESP32's MAC), so two

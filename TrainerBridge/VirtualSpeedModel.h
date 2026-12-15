@@ -67,6 +67,6 @@ private:
   uint16_t _lastCadence05Rpm;
   float _crankRemainder;
   bool _hasCadenceSample;
-  uint32_t _trainerDistanceM;
-  bool _hasTrainerDistance;
+  uint32_t _lastTrainerDistM;
+  bool _hasLastTrainerDist;
 };

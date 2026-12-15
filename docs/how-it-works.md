@@ -101,10 +101,14 @@ Bluetooth callback (a blocking write there can deadlock the NimBLE host task).
 
 ## Speed and distance
 
-The bridge uses the trainer's instantaneous speed and total distance from FTMS Indoor Bike Data
-when those fields are present. If either is absent, it falls back to the virtual model for that
-metric. On a flat road with no wind, the fallback estimates speed by balancing power at the wheel
-against rolling resistance and aerodynamic drag:
+By default (`speed_source=virtual`), the bridge estimates flat-road speed and distance from your
+power so every trainer behaves consistently, including in ERG mode. Setting `speed_source=trainer`
+(from the web settings page or serial console) relays the trainer's instantaneous speed and total
+distance from FTMS Indoor Bike Data when available, falling back to the virtual model for any
+missing or zero-while-pedalling field.
+
+On a flat road with no wind, the virtual model balances power at the wheel against rolling
+resistance and aerodynamic drag:
 
 $$P_{\text{wheel}} = \left(C_{\text{rr}} \cdot m \cdot g\right) v + \left(\frac{1}{2} \cdot \rho \cdot C_d A\right) v^3$$
 
@@ -125,7 +129,6 @@ $$P_{\text{wheel}} = \left(C_{\text{rr}} \cdot m \cdot g\right) v + \left(\frac{
 | 250 W | ≈ 36.9 km/h |
 | 300 W | ≈ 39.4 km/h |
 
-These are fallback estimates; trainer-reported speed and distance take precedence when available.
 All constants are in [`Config.h`](../TrainerBridge/Config.h).
 
 ## Status LED

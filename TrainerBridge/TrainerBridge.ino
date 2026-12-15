@@ -98,6 +98,9 @@ static bool cfgVirtualSpeed = ENABLE_VIRTUAL_SPEED;
 static bool cfgSpeedSensor = ENABLE_CSC_SERVICE;
 static char deviceName[24] = "";
 
+// Live setting read under telemetryMux: false = virtual model from power, true = trainer speed/distance.
+static bool cfgTrainerSpeed = USE_TRAINER_SPEED;
+
 // Trainer selection. The scan callbacks (NimBLE host task) read the target under
 // settingsMux; loop() changes it under the same lock and does NVS writes outside it.
 static portMUX_TYPE settingsMux = portMUX_INITIALIZER_UNLOCKED;
@@ -746,9 +749,16 @@ static void realIndoorBikeDataCallback(
   portENTER_CRITICAL(&telemetryMux);
   filteredWatts = powerFilter.update(rawPower, now);
   if (cfgVirtualSpeed)
+  {
     virtualSpeedModel.update(
-      filteredWatts, now, hasTrainerSpeed, trainerSpeed001Kmh, hasTrainerDistance, trainerDistanceM
+      filteredWatts,
+      now,
+      cfgTrainerSpeed && hasTrainerSpeed,
+      trainerSpeed001Kmh,
+      cfgTrainerSpeed && hasTrainerDistance,
+      trainerDistanceM
     );
+  }
   if (hasCadence)
   {
     virtualSpeedModel.updateCadence(cadence05Rpm, now);
@@ -876,11 +886,6 @@ static void realControlPointCallback(
     {
       hasLastControl = false;
     }
-    else if (opcode == FTMS_CP_OP_REQUEST_CONTROL &&
-             completed.connHandle != CommandQueue::NO_CONN_HANDLE)
-    {
-      notifyFtmsStatusStarted();
-    }
 
     if (opcode == FTMS_CP_OP_SET_TARGET_POWER)
     {
@@ -891,7 +896,9 @@ static void realControlPointCallback(
     {
       notifyFtmsStatusIndoorSimulation(completed.data, completed.len);
     }
-    else if (opcode == FTMS_CP_OP_START_RESUME)
+    else if (opcode == FTMS_CP_OP_START_RESUME ||
+             (opcode == FTMS_CP_OP_REQUEST_CONTROL &&
+              completed.connHandle != CommandQueue::NO_CONN_HANDLE))
     {
       notifyFtmsStatusStarted();
     }
@@ -1912,8 +1919,11 @@ static void syncTargetFromSettings()
 static void applyLiveSettings()
 {
   const BridgeSettings &c = settings.get();
+  portENTER_CRITICAL(&telemetryMux);
   powerFilter.setScale(c.powerScale);
   VirtualSpeedModel::configure(c.massKg, c.wheelMm / 1000.0f);
+  cfgTrainerSpeed = c.trainerSpeed;
+  portEXIT_CRITICAL(&telemetryMux);
 }
 
 static void applySettingsAtBoot()
@@ -2016,6 +2026,9 @@ static void printStatus()
   Serial.print("outputPowerW: ");
   Serial.println(powerFilter.getLastOutput());
 
+  Serial.print("speedSource: ");
+  Serial.println(settings.get().trainerSpeed ? "trainer" : "virtual");
+
   Serial.print("virtualSpeedKmh: ");
   Serial.println(virtualSpeedModel.getSpeedKmh(), 2);
 
@@ -2087,6 +2100,7 @@ static void printConfig()
   Serial.printf("mass_kg=%.1f\n", (double)c.massKg);
   Serial.printf("wheel_mm=%u\n", (unsigned)c.wheelMm);
   Serial.printf("virtual_speed=%s\n", onOff(c.virtualSpeed));
+  Serial.printf("speed_source=%s\n", c.trainerSpeed ? "trainer" : "virtual");
   Serial.printf("speed_sensor=%s\n", onOff(c.speedSensor));
   Serial.println("CONFIG END");
 }
@@ -2098,7 +2112,7 @@ static void printHelp()
   Serial.println("  config                 saved settings");
   Serial.println("  set <key> <value>      save a setting (empty value = factory default)");
   Serial.println("      keys: trainer_mac, trainer_name, name, power_scale, mass_kg,");
-  Serial.println("            wheel_mm, virtual_speed, speed_sensor");
+  Serial.println("            wheel_mm, virtual_speed, speed_source, speed_sensor");
   Serial.println("  forget                 forget the trainer and pick the closest one again");
   Serial.println("  reset                  erase all saved settings and reboot");
   Serial.println("  reboot                 restart the bridge");
