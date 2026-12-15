@@ -18,6 +18,13 @@ using Bytes = std::vector<uint8_t>;
 static constexpr uint16_t APP = 11;    // e.g. Zwift
 static constexpr uint16_t GARMIN = 22; // second subscriber
 
+static uint32_t readU32(const uint8_t* data,size_t index) {
+  return static_cast<uint32_t>(data[index]) |
+         (static_cast<uint32_t>(data[index+1])<<8) |
+         (static_cast<uint32_t>(data[index+2])<<16) |
+         (static_cast<uint32_t>(data[index+3])<<24);
+}
+
 // ---------- helpers: drive firmware callbacks through the public NimBLE interfaces ----------
 
 static NimBLEScan* scanner() { return NimBLEDevice::getScan(); }
@@ -137,9 +144,25 @@ static void picksClosestTrainerAndRemembersIt() {
 }
 
 static void requestsTrainerControlOnConnect() {
+  CHECK(cpTxState==CpTxState::WAITING_RESPONSE);
+  CHECK(pendingCp.opcode==FTMS_CP_OP_REQUEST_CONTROL && pendingCp.retriesLeft==CP_MAX_RETRIES);
   CHECK((realControlPointChr->writes==std::vector<Bytes>{{FTMS_CP_OP_REQUEST_CONTROL}}));
   reply(FTMS_CP_OP_REQUEST_CONTROL); // Not an app transaction: nothing is forwarded.
-  CHECK(cpIndications()==0 && cpTxState==CpTxState::IDLE);
+  CHECK(cpIndications()==0 && cpTxState==CpTxState::IDLE && trainerControlAcquired);
+}
+
+static void forwardsAppRequestUntilTrainerGrantsControl() {
+  trainerControlAcquired=false;
+  const auto indications=cpIndications();
+  writeCp({FTMS_CP_OP_REQUEST_CONTROL},APP);
+  CHECK(cpIndications()==indications && commandQueue.count()==1);
+  processQueuedCommands();
+  CHECK(lastTrainerWrite()==Bytes{FTMS_CP_OP_REQUEST_CONTROL});
+  CHECK(cpIndications()==indications && cpTxState==CpTxState::WAITING_RESPONSE);
+  reply(FTMS_CP_OP_REQUEST_CONTROL);
+  CHECK(trainerControlAcquired);
+  CHECK(lastCpIs(FTMS_CP_OP_REQUEST_CONTROL,FTMS_CP_RES_SUCCESS,APP));
+  CHECK(cpTxState==CpTxState::IDLE);
 }
 
 static void pausesAdvertisingAtTwoClients() {
@@ -207,6 +230,28 @@ static void forwardsCadenceWhenPresent() {
   CHECK(readU16(cps.data(),0)==(CPS_MEASUREMENT_FLAG_WHEEL_REV_DATA|CPS_MEASUREMENT_FLAG_CRANK_REV_DATA));
   CHECK(readU16(cps.data(),10)==1);
   CHECK(readU16(cps.data(),12)>0);
+}
+
+static void forwardsTrainerSpeedAndDistanceWhenPresent() {
+  virtualSpeedModel.reset();
+  clearDeliveries();
+  testNow=2000;
+  // 30.00 km/h, 90 rpm, 1234 m total distance, and 200 W.
+  uint8_t telemetry[]={0x54,0x00, 0xB8,0x0B, 180,0x00, 0xD2,0x04,0x00, 200,0x00};
+  realIndoorBikeDataCallback(nullptr,telemetry,sizeof(telemetry),true);
+
+  const auto& app=virtualIndoorBikeDataChr->notifications[0].bytes;
+  CHECK(app.size()==11);
+  CHECK(readU16(app.data(),2)==3000);
+  CHECK(readU16(app.data(),4)==180);
+  CHECK(readU24(app.data(),6)==1234);
+
+  CHECK(virtualSpeedModel.getSpeedKmh()>=29.99f && virtualSpeedModel.getSpeedKmh()<=30.01f);
+  CHECK(virtualSpeedModel.getDistanceMeters()==1234);
+  const auto& cps=virtualCpsMeasurementChr->notifications[0].bytes;
+  CHECK(readU32(cps.data(),4)==588);
+  const auto& csc=virtualCscMeasurementChr->notifications[0].bytes;
+  CHECK(readU32(csc.data(),1)==588);
 }
 
 static void staleWatchdogZeroesPowerWithoutStoppingStatus() {
@@ -670,10 +715,12 @@ int main() {
     T(ignoresOtherDevicesAndRetriesAfterThreeSeconds),
     T(picksClosestTrainerAndRemembersIt),
     T(requestsTrainerControlOnConnect),
+    T(forwardsAppRequestUntilTrainerGrantsControl),
     T(pausesAdvertisingAtTwoClients),
     T(sendsIdenticalTelemetryToEverySubscriber),
     T(deliversNotificationsOnlyToSubscribedClients),
     T(forwardsCadenceWhenPresent),
+    T(forwardsTrainerSpeedAndDistanceWhenPresent),
     T(staleWatchdogZeroesPowerWithoutStoppingStatus),
     T(rejectsTruncatedTelemetry),
     T(answersControlAndResetLocally),

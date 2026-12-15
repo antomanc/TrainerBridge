@@ -193,6 +193,7 @@ static portMUX_TYPE cpTxMux = portMUX_INITIALIZER_UNLOCKED;
 static volatile CpTxState cpTxState = CpTxState::IDLE;
 static QueuedCommand pendingCp = {};
 static unsigned long pendingCpSince = 0;
+static bool trainerControlAcquired = false;
 static uint16_t ergOwnerHandle = CommandQueue::NO_CONN_HANDLE;
 static int16_t activeTargetPower = 0;
 
@@ -243,6 +244,11 @@ static int16_t readS16(const uint8_t *data, size_t index)
 static uint16_t readU16(const uint8_t *data, size_t index)
 {
   return (uint16_t)(data[index] | (data[index + 1] << 8));
+}
+
+static uint32_t readU24(const uint8_t *data, size_t index)
+{
+  return (uint32_t)data[index] | ((uint32_t)data[index + 1] << 8) | ((uint32_t)data[index + 2] << 16);
 }
 
 static void writeS16(uint8_t *data, size_t index, int16_t value)
@@ -620,11 +626,19 @@ static bool parseRealIndoorBikeData(
   size_t length,
   int16_t &outPowerW,
   uint16_t *outCadence05Rpm = nullptr,
-  bool *outHasCadence = nullptr
+  bool *outHasCadence = nullptr,
+  uint16_t *outSpeed001Kmh = nullptr,
+  bool *outHasSpeed = nullptr,
+  uint32_t *outDistanceM = nullptr,
+  bool *outHasDistance = nullptr
 )
 {
   if (outHasCadence != nullptr) *outHasCadence = false;
   if (outCadence05Rpm != nullptr) *outCadence05Rpm = 0;
+  if (outHasSpeed != nullptr) *outHasSpeed = false;
+  if (outSpeed001Kmh != nullptr) *outSpeed001Kmh = 0;
+  if (outHasDistance != nullptr) *outHasDistance = false;
+  if (outDistanceM != nullptr) *outDistanceM = 0;
 
   if (length < 2) return false;
 
@@ -632,13 +646,19 @@ static bool parseRealIndoorBikeData(
   size_t index = 2;
   bool powerPresent = false;
   int16_t parsedPowerW = 0;
+  bool speedPresent = false;
+  uint16_t parsedSpeed001Kmh = 0;
   bool cadencePresent = false;
   uint16_t parsedCadence05Rpm = 0;
+  bool distancePresent = false;
+  uint32_t parsedDistanceM = 0;
 
   // More Data bit 0: when clear, Instantaneous Speed is present (uint16)
   if ((flags & FTMS_IBD_FLAG_MORE_DATA) == 0)
   {
     if (index + 2 > length) return false;
+    parsedSpeed001Kmh = readU16(pData, index);
+    speedPresent = true;
     index += 2;
   }
 
@@ -669,6 +689,8 @@ static bool parseRealIndoorBikeData(
   if (flags & FTMS_IBD_FLAG_TOTAL_DISTANCE)
   {
     if (index + 3 > length) return false;
+    parsedDistanceM = readU24(pData, index);
+    distancePresent = true;
     index += 3;
   }
 
@@ -692,6 +714,10 @@ static bool parseRealIndoorBikeData(
   outPowerW = parsedPowerW;
   if (outHasCadence != nullptr) *outHasCadence = cadencePresent;
   if (outCadence05Rpm != nullptr) *outCadence05Rpm = parsedCadence05Rpm;
+  if (outHasSpeed != nullptr) *outHasSpeed = speedPresent;
+  if (outSpeed001Kmh != nullptr) *outSpeed001Kmh = parsedSpeed001Kmh;
+  if (outHasDistance != nullptr) *outHasDistance = distancePresent;
+  if (outDistanceM != nullptr) *outDistanceM = parsedDistanceM;
   return true;
 }
 
@@ -709,7 +735,14 @@ static void realIndoorBikeDataCallback(
   int16_t rawPower = 0;
   uint16_t cadence05Rpm = 0;
   bool hasCadence = false;
-  if (!parseRealIndoorBikeData(pData, length, rawPower, &cadence05Rpm, &hasCadence)) return;
+  uint16_t trainerSpeed001Kmh = 0;
+  bool hasTrainerSpeed = false;
+  uint32_t trainerDistanceM = 0;
+  bool hasTrainerDistance = false;
+  if (!parseRealIndoorBikeData(
+        pData, length, rawPower, &cadence05Rpm, &hasCadence,
+        &trainerSpeed001Kmh, &hasTrainerSpeed, &trainerDistanceM, &hasTrainerDistance
+      )) return;
 
   packetsFromTrainer++;
 
@@ -721,9 +754,9 @@ static void realIndoorBikeDataCallback(
   portENTER_CRITICAL(&telemetryMux);
   filteredWatts = powerFilter.update(rawPower, now);
   if (cfgVirtualSpeed)
-  {
-    virtualSpeedModel.update(filteredWatts, now);
-  }
+    virtualSpeedModel.update(
+      filteredWatts, now, hasTrainerSpeed, trainerSpeed001Kmh, hasTrainerDistance, trainerDistanceM
+    );
   if (hasCadence)
   {
     virtualSpeedModel.updateCadence(cadence05Rpm, now);
@@ -770,6 +803,14 @@ static void realControlPointCallback(
     timedOut = cpTxState == CpTxState::TIMED_OUT;
     completed = pendingCp;
     cpTxState = CpTxState::IDLE;
+    if (opcode == FTMS_CP_OP_REQUEST_CONTROL)
+    {
+      trainerControlAcquired = result == FTMS_CP_RES_SUCCESS;
+    }
+    else if (result == FTMS_CP_RES_CONTROL_NOT_PERMITTED)
+    {
+      trainerControlAcquired = false;
+    }
   }
   portEXIT_CRITICAL(&cpTxMux);
 
@@ -798,7 +839,7 @@ static void realControlPointCallback(
     reqCtrl.len = 1;
     reqCtrl.data[0] = FTMS_CP_OP_REQUEST_CONTROL;
     reqCtrl.connHandle = CommandQueue::NO_CONN_HANDLE;
-    reqCtrl.retriesLeft = 0;
+    reqCtrl.retriesLeft = CP_MAX_RETRIES;
 
     // Push the original command first, then Request Control ahead of it.
     if (commandQueue.pushFront(completed))
@@ -842,6 +883,11 @@ static void realControlPointCallback(
     else if (opcode == FTMS_CP_OP_STOP_PAUSE)
     {
       hasLastControl = false;
+    }
+    else if (opcode == FTMS_CP_OP_REQUEST_CONTROL &&
+             completed.connHandle != CommandQueue::NO_CONN_HANDLE)
+    {
+      notifyFtmsStatusStarted();
     }
 
     if (opcode == FTMS_CP_OP_SET_TARGET_POWER)
@@ -903,8 +949,27 @@ class VirtualControlPointCallbacks : public NimBLECharacteristicCallbacks
     // Immediate handling of control and state transitions to prevent multi-master timeouts
     if (opcode == FTMS_CP_OP_REQUEST_CONTROL)
     {
-      sendVirtualControlPointResponse(opcode, FTMS_CP_RES_SUCCESS, clientConnHandle);
-      notifyFtmsStatusStarted();
+      portENTER_CRITICAL(&cpTxMux);
+      bool controlAcquired = trainerControlAcquired;
+      portEXIT_CRITICAL(&cpTxMux);
+
+      if (controlAcquired)
+      {
+        sendVirtualControlPointResponse(opcode, FTMS_CP_RES_SUCCESS, clientConnHandle);
+        notifyFtmsStatusStarted();
+      }
+      else
+      {
+        uint8_t retries = CP_MAX_RETRIES;
+        if (!commandQueue.push(cmd, len, opcode, 0, clientConnHandle, retries))
+        {
+          sendVirtualControlPointResponse(opcode, FTMS_CP_RES_OPERATION_FAILED, clientConnHandle);
+        }
+        else
+        {
+          EVT("[CP] Forwarding Request Control from connHandle=%d to trainer", clientConnHandle);
+        }
+      }
       return;
     }
 
@@ -1123,6 +1188,7 @@ class RealClientCallbacks : public NimBLEClientCallbacks
     QueuedCommand inFlight = pendingCp;
     cpTxState = CpTxState::IDLE;
     pendingCp.connHandle = CommandQueue::NO_CONN_HANDLE;
+    trainerControlAcquired = false;
     cpWriteInFlight = false;
     cpWriteFailed = false;
     cpWriteSeq++; // Ignore the write callback of the dead connection.
@@ -1311,8 +1377,11 @@ static bool connectToRealTrainer()
   proxyReady = true;
   lastTrainerPacketAt = millis();
   silenceDisconnectRequested = false;
+  portENTER_CRITICAL(&cpTxMux);
+  trainerControlAcquired = false;
+  portEXIT_CRITICAL(&cpTxMux);
 
-  // Take control of the trainer once; app Request Control writes are answered locally.
+  // Acquire control before treating app Request Control as a local success.
   // Then replay the last accepted target, so a reconnect mid-workout restores ERG/simulation.
   // Must follow realConnected = true, which writeRealControlPoint requires.
   if (realControlPointChr != nullptr && realControlPointChr->canWrite())
@@ -1331,7 +1400,7 @@ static bool connectToRealTrainer()
     reqCtrl.len = 1;
     reqCtrl.data[0] = FTMS_CP_OP_REQUEST_CONTROL;
     reqCtrl.connHandle = CommandQueue::NO_CONN_HANDLE;
-    reqCtrl.retriesLeft = 0;
+    reqCtrl.retriesLeft = CP_MAX_RETRIES;
     commandQueue.pushFront(reqCtrl);
     processQueuedCommands();
   }
@@ -1917,6 +1986,12 @@ static void printStatus()
 
   Serial.print("proxyReady: ");
   Serial.println(proxyReady ? "true" : "false");
+
+  portENTER_CRITICAL(&cpTxMux);
+  bool controlAcquired = trainerControlAcquired;
+  portEXIT_CRITICAL(&cpTxMux);
+  Serial.print("trainerControlAcquired: ");
+  Serial.println(controlAcquired ? "true" : "false");
 
   Serial.print("proxy clients: ");
   Serial.println(proxyServer ? proxyServer->getConnectedCount() : 0);

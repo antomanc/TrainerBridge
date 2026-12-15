@@ -20,7 +20,9 @@ VirtualSpeedModel::VirtualSpeedModel()
     _lastCadenceUpdateMs(0),
     _lastCadence05Rpm(0),
     _crankRemainder(0.0f),
-    _hasCadenceSample(false)
+    _hasCadenceSample(false),
+    _trainerDistanceM(0),
+    _hasTrainerDistance(false)
 {
 }
 
@@ -48,74 +50,102 @@ float VirtualSpeedModel::solveSteadyStateSpeed(int16_t watts)
   return (speed > 0.0f) ? speed : 0.0f;
 }
 
-void VirtualSpeedModel::update(int16_t watts, unsigned long nowMs)
+void VirtualSpeedModel::update(
+  int16_t watts,
+  unsigned long nowMs,
+  bool hasTrainerSpeed,
+  uint16_t trainerSpeed001Kmh,
+  bool hasTrainerDistance,
+  uint32_t trainerDistanceM
+)
 {
-  if (_lastUpdateMs == 0)
+  const bool firstUpdate = _lastUpdateMs == 0;
+  float dt = 0.0f;
+  if (firstUpdate)
   {
     _lastUpdateMs = nowMs;
-    _speedMps = solveSteadyStateSpeed(watts);
-    return;
+    if (!hasTrainerSpeed) _speedMps = solveSteadyStateSpeed(watts);
+  }
+  else
+  {
+    dt = (float)(nowMs - _lastUpdateMs) / 1000.0f;
+    _lastUpdateMs = nowMs;
+    if (dt > 3.0f) dt = 0.25f; // Clamp anomalous gaps
   }
 
-  float dt = (float)(nowMs - _lastUpdateMs) / 1000.0f;
-  _lastUpdateMs = nowMs;
-
-  if (dt <= 0.0f) return;
-  if (dt > 3.0f) dt = 0.25f; // Clamp anomalous gaps
-
-  float targetSpeed = solveSteadyStateSpeed(watts);
-
-  // Inertia and flywheel deceleration model
-  if (targetSpeed > _speedMps)
+  if (hasTrainerSpeed)
   {
-    float maxAccelDelta = 2.5f * dt; // max 2.5 m/s^2 acceleration
-    if (targetSpeed - _speedMps > maxAccelDelta)
+    _speedMps = (float)trainerSpeed001Kmh / 360.0f;
+  }
+  else if (!firstUpdate && dt > 0.0f)
+  {
+    const float targetSpeed = solveSteadyStateSpeed(watts);
+
+    // Inertia and flywheel deceleration model
+    if (targetSpeed > _speedMps)
     {
-      _speedMps += maxAccelDelta;
+      const float maxAccelDelta = 2.5f * dt; // max 2.5 m/s^2 acceleration
+      if (targetSpeed - _speedMps > maxAccelDelta)
+      {
+        _speedMps += maxAccelDelta;
+      }
+      else
+      {
+        _speedMps = targetSpeed;
+      }
     }
-    else
+    else if (targetSpeed < _speedMps)
     {
-      _speedMps = targetSpeed;
+      const float maxDecelDelta = VIRTUAL_COASTING_DECEL_RATE * dt;
+      if (_speedMps - targetSpeed > maxDecelDelta)
+      {
+        _speedMps -= maxDecelDelta;
+      }
+      else
+      {
+        _speedMps = targetSpeed;
+      }
+    }
+
+    if (_speedMps < 0.2f)
+    {
+      _speedMps = 0.0f;
     }
   }
-  else if (targetSpeed < _speedMps)
+
+  _hasTrainerDistance = hasTrainerDistance;
+  if (hasTrainerDistance)
   {
-    float maxDecelDelta = VIRTUAL_COASTING_DECEL_RATE * dt;
-    if (_speedMps - targetSpeed > maxDecelDelta)
+    _trainerDistanceM = trainerDistanceM & 0x00FFFFFF;
+    const float totalRevs = (float)_trainerDistanceM / s_wheelCircumferenceM;
+    _cumulativeRevs = (uint32_t)totalRevs;
+    _wheelRemainder = totalRevs - (float)_cumulativeRevs;
+    if (_speedMps > 0.0f)
     {
-      _speedMps -= maxDecelDelta;
-    }
-    else
-    {
-      _speedMps = targetSpeed;
+      const unsigned long msSinceLastRev = (unsigned long)(
+        (_wheelRemainder / (_speedMps / s_wheelCircumferenceM)) * 1000.0f
+      );
+      _lastEventMs = nowMs > msSinceLastRev ? nowMs - msSinceLastRev : 0;
     }
   }
-
-  if (_speedMps < 0.2f)
+  else if (!firstUpdate && dt > 0.0f)
   {
-    _speedMps = 0.0f;
-  }
-
-  // Integrate wheel revolutions
-  float deltaDist = _speedMps * dt;
-  float deltaRevs = deltaDist / s_wheelCircumferenceM;
-  _wheelRemainder += deltaRevs;
-
-  uint32_t completedRevs = (uint32_t)_wheelRemainder;
-  if (completedRevs > 0)
-  {
-    _cumulativeRevs += completedRevs;
-    _wheelRemainder -= (float)completedRevs;
-
-    // Calculate the precise millisecond timestamp when the last whole revolution boundary was crossed
-    float timeFractionAfterLastRev = (_speedMps > 0.0f) ?
-      (_wheelRemainder / (_speedMps / s_wheelCircumferenceM)) : 0.0f;
-    unsigned long msSinceLastRev = (unsigned long)(timeFractionAfterLastRev * 1000.0f);
-    if (msSinceLastRev > (unsigned long)(dt * 1000.0f))
+    _wheelRemainder += (_speedMps * dt) / s_wheelCircumferenceM;
+    const uint32_t completedRevs = (uint32_t)_wheelRemainder;
+    if (completedRevs > 0)
     {
-      msSinceLastRev = 0;
+      _cumulativeRevs += completedRevs;
+      _wheelRemainder -= (float)completedRevs;
+
+      const float timeFractionAfterLastRev = (_speedMps > 0.0f) ?
+        (_wheelRemainder / (_speedMps / s_wheelCircumferenceM)) : 0.0f;
+      unsigned long msSinceLastRev = (unsigned long)(timeFractionAfterLastRev * 1000.0f);
+      if (msSinceLastRev > (unsigned long)(dt * 1000.0f))
+      {
+        msSinceLastRev = 0;
+      }
+      _lastEventMs = nowMs - msSinceLastRev;
     }
-    _lastEventMs = nowMs - msSinceLastRev;
   }
 }
 
@@ -187,15 +217,19 @@ void VirtualSpeedModel::reset()
   _lastCadence05Rpm = 0;
   _crankRemainder = 0.0f;
   _hasCadenceSample = false;
+  _trainerDistanceM = 0;
+  _hasTrainerDistance = false;
 }
 
 float VirtualSpeedModel::getDistanceKm() const
 {
+  if (_hasTrainerDistance) return (float)_trainerDistanceM / 1000.0f;
   return ((float)_cumulativeRevs + _wheelRemainder) * s_wheelCircumferenceM / 1000.0f;
 }
 
 uint32_t VirtualSpeedModel::getDistanceMeters() const
 {
+  if (_hasTrainerDistance) return _trainerDistanceM;
   float dist = ((float)_cumulativeRevs + _wheelRemainder) * s_wheelCircumferenceM;
   if (dist < 0.0f) dist = 0.0f;
   uint32_t distM = (uint32_t)dist;
