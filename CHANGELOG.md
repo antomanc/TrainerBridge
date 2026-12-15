@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-15
+
 ### Added
 - Plug and play: with nothing configured, the bridge picks the closest Bluetooth FTMS trainer
   (strongest signal over a full scan, other TrainerBridges ignored) and remembers its MAC.
@@ -12,10 +14,12 @@ All notable changes to this project are documented here. The format follows
 - Settings saved on the ESP32 (NVS), changeable without recompiling from the serial console
   (`config`, `set <key> <value>`, `forget`, `reset`, `reboot`) or the web page (Web Serial):
   trainer MAC or name, Bluetooth name, power scale, rider + bike mass, wheel circumference,
-  virtual speed, speed sensor. A saved value wins over `Config.h`.
+  speed and distance source (`virtual` / `trainer` / `off`), speed sensor. A saved value wins
+  over `Config.h`.
+- Cadence relay over FTMS, CPS and CSC when reported by the trainer (#12).
 - Optional trainer speed and distance relay (`speed_source=trainer`, configurable from the web
   page or serial console), keeping the flat-road virtual model (`virtual`) as the default and
-  fallback for missing fields.
+  fallback for missing fields (#14).
 - Every TrainerBridge advertises a marker (manufacturer data `0xFFFF "TB"`) so bridges never
   connect to each other.
 
