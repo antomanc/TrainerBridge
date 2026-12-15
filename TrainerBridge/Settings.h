@@ -14,6 +14,7 @@ struct BridgeSettings {
   float massKg;          // rider + bike, for virtual speed
   uint16_t wheelMm;      // wheel circumference, must match the Garmin setting
   bool virtualSpeed;
+  bool trainerSpeed;     // false = virtual model from power (default), true = trainer speed/distance with virtual fallback
   bool speedSensor;      // CSC service for Garmin
 };
 
@@ -54,6 +55,7 @@ public:
   // "aa:bb:cc:dd:ee:ff", any case. Lowercased into out (18 bytes).
   static bool parseMac(const char *in, char *out);
   static bool parseBool(const char *in, bool &out);
+  static bool parseSpeedSource(const char *in, bool &useTrainer);
 
   static bool selfCheck();
 

@@ -7,10 +7,15 @@ class VirtualSpeedModel {
 public:
   VirtualSpeedModel();
 
-  // Updates the model with current watts and timestamp.
-  // Computes steady-state speed, applies acceleration/flywheel coasting,
-  // accumulates distance and wheel revolutions, and updates event time.
-  void update(int16_t watts, unsigned long nowMs);
+  // Uses trainer-reported speed and distance when available, otherwise models them from watts.
+  void update(
+    int16_t watts,
+    unsigned long nowMs,
+    bool hasTrainerSpeed = false,
+    uint16_t trainerSpeed001Kmh = 0,
+    bool hasTrainerDistance = false,
+    uint32_t trainerDistanceM = 0
+  );
 
   // Brings the virtual wheel to an immediate stop.
   void stop(unsigned long nowMs);
@@ -62,4 +67,6 @@ private:
   uint16_t _lastCadence05Rpm;
   float _crankRemainder;
   bool _hasCadenceSample;
+  uint32_t _lastTrainerDistM;
+  bool _hasLastTrainerDist;
 };

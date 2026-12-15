@@ -99,10 +99,16 @@ Bluetooth callback (a blocking write there can deadlock the NimBLE host task).
 - Responses with no recipient (serial console commands, or an app that left) are never
   broadcast to other clients.
 
-## Virtual speed and distance
+## Speed and distance
 
-On a flat road with no wind, power at the wheel balances rolling resistance and
-aerodynamic drag:
+By default (`speed_source=virtual`), the bridge estimates flat-road speed and distance from your
+power so every trainer behaves consistently, including in ERG mode. Setting `speed_source=trainer`
+(from the web settings page or serial console) relays the trainer's instantaneous speed and total
+distance from FTMS Indoor Bike Data when available, falling back to the virtual model for any
+missing or zero-while-pedalling field.
+
+On a flat road with no wind, the virtual model balances power at the wheel against rolling
+resistance and aerodynamic drag:
 
 $$P_{\text{wheel}} = \left(C_{\text{rr}} \cdot m \cdot g\right) v + \left(\frac{1}{2} \cdot \rho \cdot C_d A\right) v^3$$
 

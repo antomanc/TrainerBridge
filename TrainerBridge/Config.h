@@ -77,7 +77,8 @@ static constexpr unsigned long POWER_STALE_TIMEOUT_MS = 3000;
 // =====================================================
 
 static constexpr bool ENABLE_VIRTUAL_SPEED = true;                // [runtime: virtual_speed]
-static constexpr bool ENABLE_CSC_SERVICE = true;                // [runtime: speed_sensor] Broadcast standard BLE Speed Sensor (0x1816) for Garmin
+static constexpr bool USE_TRAINER_SPEED = false;                  // [runtime: speed_source] false = "virtual" (default), true = "trainer" (with virtual fallback)
+static constexpr bool ENABLE_CSC_SERVICE = true;                  // [runtime: speed_sensor] Broadcast standard BLE Speed Sensor (0x1816) for Garmin
 static constexpr float VIRTUAL_TOTAL_MASS_KG = 85.0f;           // [runtime: mass_kg] Rider (75 kg) + Bike (10 kg)
 static constexpr float VIRTUAL_CRR = 0.004f;                    // Rolling resistance coefficient
 static constexpr float VIRTUAL_CDA = 0.32f;                     // Aerodynamic drag area (m^2)
