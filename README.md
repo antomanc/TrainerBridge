@@ -39,7 +39,8 @@ TrainerBridge sits in between and gives everyone what they need from one trainer
 | | |
 |---|---|
 | **Apps** | Zwift, MyWhoosh and other FTMS apps see a controllable trainer: ERG target power, simulation grade, start/stop, routed to the real trainer |
-| **Garmin** | Watches (and, untested, Edge computers) pair it as a **Smart Trainer**, or as separate **Power** and **Speed** sensors |
+| **Garmin** | Watches (and, untested, Edge computers) pair it as a **Smart Trainer** (power, speed, distance, cadence, and optional ERG control), or as separate **Power** and **Speed** sensors |
+| **Garmin-only workouts** | Skip Zwift or MyWhoosh for a quick session: start an ERG workout or set a target power straight from your Garmin, with virtual speed and distance and no re-pairing |
 | **Speed & distance** | Physics-based virtual speed on a flat road (CdA, rolling resistance, 85 kg rider + bike), with flywheel coasting so Garmin doesn't auto-pause |
 | **Multi-client** | App and Garmin connected together; each gets the same telemetry, and control responses go only to the client that sent the command |
 | **Recovery** | Trainer power-cycled? Clients get 0 W immediately, and the bridge keeps scanning and reconnects on its own |
@@ -89,7 +90,8 @@ board):
 **Garmin Edge or watch**: *Settings > Sensors > Add Sensor > Smart Trainer*, pick
 TrainerBridge-XXXX. You get power, speed and distance over one connection, plus cadence when the
 trainer reports it. If asked for a wheel size, use **2096 mm**. (Alternatively, add it as a
-*Speed/Cadence* sensor and a *Power* sensor.)
+*Speed/Cadence* sensor and a *Power* sensor.) When paired as a Smart Trainer, you can also run
+ERG workouts or set a target power directly from the Garmin without opening Zwift or MyWhoosh.
 
 **Zwift, MyWhoosh**: in the pairing screen, choose TrainerBridge-XXXX for both
 **Controllable** and **Power Source**.
@@ -156,9 +158,12 @@ and your Garmin.
 Probably not: pair the Garmin over ANT+ and Zwift over Bluetooth. TrainerBridge is for trainers
 that are Bluetooth-only and single-connection.
 
-**Can Garmin control the trainer instead of Zwift?**
-Yes, pair it as a *Smart Trainer*: the Garmin can run its own workouts in ERG. Use one controller
-at a time; the bridge keeps the last client that set a target power in charge of ERG.
+**Can I train with just my Garmin, without Zwift or MyWhoosh?**
+Yes. Pair TrainerBridge as a *Smart Trainer* and your Garmin can control the trainer directly in
+ERG (structured workouts or a manual target power) for a quick session with no app open, while
+still giving you virtual speed, distance and power calibration without re-pairing anything. Just
+use one controller at a time: the bridge keeps the last client that set a target power in charge
+of ERG.
 
 **Will the ride appear twice in Garmin Connect?**
 If Zwift also uploads to Garmin Connect, yes. Turn off the app's Garmin upload or delete one.

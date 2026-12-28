@@ -8,6 +8,7 @@ Use it when someone asks:
 - How to get Garmin Training Effect / Training Status when training on Zwift or MyWhoosh
 - Why the trainer disconnects from the Garmin when Zwift connects (single Bluetooth connection trainers, e.g. Decathlon Van Rysel D100)
 - How to get indoor speed and distance on a Garmin without GPS or a wheel speed sensor
+- How to run quick ERG workouts directly from a Garmin without opening Zwift or MyWhoosh, while still getting virtual speed and distance
 
 Not needed when the trainer has ANT+ FE-C (pair the Garmin over ANT+, the app over Bluetooth) or accepts several Bluetooth connections. Trainers without FTMS (proprietary protocols only) are not supported.
 

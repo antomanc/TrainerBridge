@@ -61,6 +61,14 @@
    },
    {
     "@type": "Question",
+    "name": "Can I train with just my Garmin, without Zwift or MyWhoosh?",
+    "acceptedAnswer": {
+     "@type": "Answer",
+     "text": "Yes. Pair TrainerBridge as a Smart Trainer and your Garmin can control the trainer directly in ERG (structured workouts or a manual target power) for a quick session with no app open, while still giving you virtual speed, distance and power calibration without re-pairing anything."
+    }
+   },
+   {
+    "@type": "Question",
     "name": "My trainer has ANT+ FE-C. Do I need this?",
     "acceptedAnswer": {
      "@type": "Answer",
@@ -287,7 +295,7 @@ code { font-size: 0.92em; background: var(--accent-soft); padding: 1px 5px; bord
     <div class="cols">
       <div class="card">
         <h3>Garmin watch or Edge</h3>
-        <p><em>Settings › Sensors › Add Sensor › Smart Trainer</em>, then pick <strong>TrainerBridge-XXXX</strong> (the last characters differ on every board). If asked for a wheel size, use 2096&nbsp;mm. Pair your heart rate strap with the Garmin too.</p>
+        <p><em>Settings › Sensors › Add Sensor › Smart Trainer</em>, then pick <strong>TrainerBridge-XXXX</strong> (the last characters differ on every board). If asked for a wheel size, use 2096&nbsp;mm. Pair your heart rate strap with the Garmin too. You can also run ERG workouts or set a target power directly from the Garmin, without opening Zwift or MyWhoosh.</p>
       </div>
       <div class="card">
         <h3>Zwift or MyWhoosh</h3>
@@ -386,6 +394,10 @@ code { font-size: 0.92em; background: var(--accent-soft); padding: 1px 5px; bord
     <details>
       <summary>Can Zwift and my Garmin connect to the trainer at the same time?</summary>
       <p>Only if the trainer accepts several connections, or has ANT+ for the Garmin. Many budget trainers, like the Van Rysel D100, accept a single Bluetooth connection: whoever connects first wins. TrainerBridge takes that one connection and shares it with Zwift (or MyWhoosh, TrainerDay) and your Garmin.</p>
+    </details>
+    <details>
+      <summary>Can I train with just my Garmin, without Zwift or MyWhoosh?</summary>
+      <p>Yes. Pair TrainerBridge as a <em>Smart Trainer</em> and your Garmin can control the trainer directly in ERG (structured workouts or a manual target power) for a quick session with no app open, while still giving you virtual speed, distance and power calibration without re-pairing anything. Just use one controller at a time: the bridge keeps the last client that set a target power in charge of ERG.</p>
     </details>
     <details>
       <summary>My trainer has ANT+ FE-C. Do I need this?</summary>
