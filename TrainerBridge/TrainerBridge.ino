@@ -136,10 +136,12 @@ static NimBLEServer *proxyServer = nullptr;
 static NimBLECharacteristic *virtualCpsMeasurementChr = nullptr;
 static NimBLECharacteristic *virtualCpsFeatureChr = nullptr;
 static NimBLECharacteristic *virtualCpsSensorLocationChr = nullptr;
+static NimBLECharacteristic *virtualCpsControlPointChr = nullptr;
 
 // Cycling Speed and Cadence (0x1816) for native Garmin speed & distance
 static NimBLECharacteristic *virtualCscMeasurementChr = nullptr;
 static NimBLECharacteristic *virtualCscFeatureChr = nullptr;
+static NimBLECharacteristic *virtualCscControlPointChr = nullptr;
 
 // Fitness Machine Service (0x1826)
 static NimBLECharacteristic *virtualFtmsFeatureChr = nullptr;
@@ -188,6 +190,10 @@ static SubscriberList statusSubscribers;
 // telemetryMux, and perform BLE/Serial calls after leaving the critical section.
 static portMUX_TYPE telemetryMux = portMUX_INITIALIZER_UNLOCKED;
 static bool ftmsStartedNotified = false;
+
+// Added to the wheel revolutions sent over CPS and CSC (modulo 2^32, like the counter
+// itself). Set by either wheel control point; written inside telemetryMux.
+static volatile uint32_t wheelRevOffset = 0;
 
 // Control Point transaction tracking.
 // Shared by loop() and the NimBLE host task: read and transition it only inside
@@ -252,6 +258,11 @@ static uint16_t readU16(const uint8_t *data, size_t index)
 static uint32_t readU24(const uint8_t *data, size_t index)
 {
   return (uint32_t)data[index] | ((uint32_t)data[index + 1] << 8) | ((uint32_t)data[index + 2] << 16);
+}
+
+static uint32_t readU32(const uint8_t *data, size_t index)
+{
+  return readU24(data, index) | ((uint32_t)data[index + 3] << 24);
 }
 
 static void writeS16(uint8_t *data, size_t index, int16_t value)
@@ -376,7 +387,7 @@ static void notifyGarminCyclingPower(int16_t watts, bool hasCadence)
   if (cfgVirtualSpeed)
   {
     flags |= CPS_MEASUREMENT_FLAG_WHEEL_REV_DATA;
-    writeU32(cp, len, virtualSpeedModel.getCumulativeRevs());
+    writeU32(cp, len, virtualSpeedModel.getCumulativeRevs() + wheelRevOffset);
     writeU16(cp, len + 4, virtualSpeedModel.getLastWheelEventTime2048());
     len += 6;
   }
@@ -397,7 +408,7 @@ static void notifyGarminCyclingSpeed(bool hasCadence)
 
   uint8_t csc[11];
   csc[0] = CSC_MEASUREMENT_WHEEL_REV_PRESENT;
-  writeU32(csc, 1, virtualSpeedModel.getCumulativeRevs());
+  writeU32(csc, 1, virtualSpeedModel.getCumulativeRevs() + wheelRevOffset);
   writeU16(csc, 5, virtualSpeedModel.getLastWheelEventTime1024());
   if (hasCadence)
   {
@@ -1069,6 +1080,50 @@ class VirtualControlPointCallbacks : public NimBLECharacteristicCallbacks
 static VirtualControlPointCallbacks virtualControlPointCallbacks;
 
 // =====================================================
+// WHEEL CONTROL POINT CALLBACK (CPS 0x2A66, CSC 0x2A55)
+// =====================================================
+
+// Garmin watches may ignore the wheel data of a power sensor without 0x2A66.
+// Only Set Cumulative Value (wheel revolutions) is supported. Nothing reaches the trainer.
+class WheelControlPointCallbacks : public NimBLECharacteristicCallbacks
+{
+  void onWrite(NimBLECharacteristic *chr, NimBLEConnInfo &connInfo) override
+  {
+    const std::string value = chr->getValue();
+    if (value.empty()) return;
+
+    const uint8_t *cmd = (const uint8_t *)value.data();
+    uint8_t result = WHEEL_CP_RES_SUCCESS;
+
+    if (cmd[0] != WHEEL_CP_OP_SET_CUMULATIVE_VALUE)
+    {
+      result = WHEEL_CP_RES_OP_CODE_NOT_SUPPORTED;
+    }
+    else if (value.length() != 5)
+    {
+      result = WHEEL_CP_RES_INVALID_PARAMETER;
+    }
+    else
+    {
+      const uint32_t wanted = readU32(cmd, 1);
+      portENTER_CRITICAL(&telemetryMux);
+      wheelRevOffset = wanted - virtualSpeedModel.getCumulativeRevs();
+      portEXIT_CRITICAL(&telemetryMux);
+    }
+
+    // The response belongs to the requesting client only
+    const uint8_t responseCode = chr == virtualCscControlPointChr
+                                 ? CSC_CP_OP_RESPONSE_CODE : CPS_CP_OP_RESPONSE_CODE;
+    uint8_t resp[3] = {responseCode, cmd[0], result};
+    bool indOk = chr->indicate(resp, sizeof(resp), connInfo.getConnHandle());
+    Serial.printf("[WHEEL CP] connHandle=%d, opcode=0x%02X, res=0x%02X, ok=%d\n",
+      connInfo.getConnHandle(), cmd[0], result, indOk ? 1 : 0);
+  }
+};
+
+static WheelControlPointCallbacks wheelControlPointCallbacks;
+
+// =====================================================
 // GENERIC CALLBACKS
 // =====================================================
 
@@ -1565,6 +1620,15 @@ static void setupCyclingPowerService()
 
   virtualCpsMeasurementChr->setCallbacks(&genericCallbacks);
 
+  if (cfgVirtualSpeed)
+  {
+    virtualCpsControlPointChr = cps->createCharacteristic(
+      UUID_CYCLING_POWER_CONTROL_POINT,
+      NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::INDICATE
+    );
+    virtualCpsControlPointChr->setCallbacks(&wheelControlPointCallbacks);
+  }
+
   // Cycling Power Feature 0x2A65:
   // Bits 2 and 3 = wheel and crank revolution data supported.
   // Bits 20-21 = 0b01 (Not for use in a distributed system)
@@ -1606,6 +1670,12 @@ static void setupCyclingSpeedAndCadenceService()
   );
 
   virtualCscMeasurementChr->setCallbacks(&genericCallbacks);
+
+  virtualCscControlPointChr = csc->createCharacteristic(
+    UUID_SC_CONTROL_POINT,
+    NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::INDICATE
+  );
+  virtualCscControlPointChr->setCallbacks(&wheelControlPointCallbacks);
 
   // CSC Feature 0x2A5C: Wheel and Crank Revolution Data Supported.
   uint8_t cscFeature[2];

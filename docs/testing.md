@@ -33,6 +33,8 @@ ESP32 core and NimBLE-Arduino, which is the API compatibility check.
   trainer; ERG and simulation forwarded, with the response sent only to the sender;
   mismatched, failed, timed-out and late responses; a response that arrives before the
   trainer write returns; empty and oversized writes; failures not broadcast to other clients.
+- Wheel control points (CPS and CSC): Set Cumulative Value moves the shared wheel
+  count; invalid and unsupported requests; answers go only to the sender.
 - 20 trainer disconnect/reconnect cycles without re-initialising NimBLE: queued and in-flight
   commands fail to their senders, 0 W is sent, and the client is reused.
 - Failed connection and failed subscription return to scanning.

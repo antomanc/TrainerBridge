@@ -18,13 +18,6 @@ using Bytes = std::vector<uint8_t>;
 static constexpr uint16_t APP = 11;    // e.g. Zwift
 static constexpr uint16_t GARMIN = 22; // second subscriber
 
-static uint32_t readU32(const uint8_t* data,size_t index) {
-  return static_cast<uint32_t>(data[index]) |
-         (static_cast<uint32_t>(data[index+1])<<8) |
-         (static_cast<uint32_t>(data[index+2])<<16) |
-         (static_cast<uint32_t>(data[index+3])<<24);
-}
-
 // ---------- helpers: drive firmware callbacks through the public NimBLE interfaces ----------
 
 static NimBLEScan* scanner() { return NimBLEDevice::getScan(); }
@@ -719,6 +712,50 @@ static void rememberedTrainerIgnoresCloserOnes() {
   settleControlOnConnect();
 }
 
+static void wheelControlPointsSetWheelRevolutions() {
+  subscribeBothClients(); clearDeliveries();
+  auto* cps=virtualCpsControlPointChr; auto* csc=virtualCscControlPointChr;
+  CHECK(cps && cps->callbacks && csc && csc->callbacks);
+  const auto trainerWrites=realControlPointChr->writes.size();
+  // Every answer goes to the sender only.
+  auto answer=[&](NimBLECharacteristic* cp,const Bytes& request) {
+    cp->indications.clear();
+    cp->setValue(request.data(),request.size());
+    NimBLEConnInfo info(GARMIN);
+    cp->callbacks->onWrite(cp,info);
+    if(cp->indications.empty()) return Bytes{};
+    CHECK(cp->indications.size()==1 && cp->indications[0].handle==GARMIN);
+    return cp->indications[0].bytes;
+  };
+  auto cpsRevs=[] { notifyBoth(100); return readU32(virtualCpsMeasurementChr->notifications.back().bytes.data(),4); };
+  auto cscRevs=[] { return readU32(virtualCscMeasurementChr->notifications.back().bytes.data(),1); };
+
+  virtualSpeedModel.reset();
+  virtualSpeedModel.update(200,1000,true,1800,true,100);
+  const uint32_t revs=virtualSpeedModel.getCumulativeRevs();
+  CHECK(revs==47 && cpsRevs()==revs);
+
+  CHECK(answer(cps,{0x01,0x78,0x56,0x34,0x12})==Bytes({0x20,0x01,0x01}));
+  CHECK(cpsRevs()==0x12345678 && cscRevs()==0x12345678); // one count for both services
+  virtualSpeedModel.update(200,1250,true,1800,true,101); // one more revolution
+  CHECK(cpsRevs()==0x12345679 && cscRevs()==0x12345679);
+
+  CHECK(answer(cps,{0x01,0,0,0,0})==Bytes({0x20,0x01,0x01})); // below the raw count: wraps
+  CHECK(cpsRevs()==0);
+  CHECK(answer(csc,{0x01,5,0,0,0})==Bytes({0x10,0x01,0x01})); // same request over CSC
+  CHECK(cpsRevs()==5 && cscRevs()==5);
+
+  CHECK(answer(cps,{0x01,1,0})==Bytes({0x20,0x01,0x03}));       // truncated
+  CHECK(answer(cps,{0x01,1,0,0,0,0})==Bytes({0x20,0x01,0x03})); // too long
+  CHECK(answer(cps,{0x0C})==Bytes({0x20,0x0C,0x02}));           // not supported
+  CHECK(answer(cps,{}).empty());
+  CHECK(answer(csc,{0x03})==Bytes({0x10,0x03,0x02}));
+  CHECK(cpsRevs()==5); // rejected requests change nothing
+  CHECK(realControlPointChr->writes.size()==trainerWrites && commandQueue.isEmpty());
+
+  wheelRevOffset=0; clearDeliveries();
+}
+
 static void bootButtonForgetsTrainerAndPicksAgain() {
   const auto disconnects=realClient->disconnectCalls;
   bootButtonLevel=LOW;
@@ -870,6 +907,7 @@ int main() {
     T(failedConnectOrSubscribeReturnsToScanning),
     T(retriesScanWhenScanStartFails),
     T(rememberedTrainerIgnoresCloserOnes),
+    T(wheelControlPointsSetWheelRevolutions),
     T(bootButtonForgetsTrainerAndPicksAgain),
     T(serialSetSavesValidatesAndApplies),
     T(settingsSurviveRebootAndResetErasesThem),
