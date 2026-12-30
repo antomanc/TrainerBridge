@@ -376,6 +376,14 @@ static void notifySubscribed(
   }
 }
 
+static uint32_t getAdjustedWheelRevs()
+{
+  portENTER_CRITICAL(&telemetryMux);
+  const uint32_t revs = virtualSpeedModel.getCumulativeRevs() + wheelRevOffset;
+  portEXIT_CRITICAL(&telemetryMux);
+  return revs;
+}
+
 static void notifyGarminCyclingPower(int16_t watts, bool hasCadence)
 {
   if (virtualCpsMeasurementChr == nullptr) return;
@@ -387,7 +395,7 @@ static void notifyGarminCyclingPower(int16_t watts, bool hasCadence)
   if (cfgVirtualSpeed)
   {
     flags |= CPS_MEASUREMENT_FLAG_WHEEL_REV_DATA;
-    writeU32(cp, len, virtualSpeedModel.getCumulativeRevs() + wheelRevOffset);
+    writeU32(cp, len, getAdjustedWheelRevs());
     writeU16(cp, len + 4, virtualSpeedModel.getLastWheelEventTime2048());
     len += 6;
   }
@@ -408,7 +416,7 @@ static void notifyGarminCyclingSpeed(bool hasCadence)
 
   uint8_t csc[11];
   csc[0] = CSC_MEASUREMENT_WHEEL_REV_PRESENT;
-  writeU32(csc, 1, virtualSpeedModel.getCumulativeRevs() + wheelRevOffset);
+  writeU32(csc, 1, getAdjustedWheelRevs());
   writeU16(csc, 5, virtualSpeedModel.getLastWheelEventTime1024());
   if (hasCadence)
   {
