@@ -106,6 +106,7 @@ whether it worked or not.
 |---|---|---|---|
 | Van Rysel D100 | Garmin Forerunner 970 | Zwift | ✅ Works |
 | Van Rysel D100 | Garmin Forerunner 970 | MyWhoosh | ✅ Works |
+| Schwinn 800IC | Garmin fenix 7X | None (Power sensor pairing, v0.2.1+) | ✅ Works (#15) |
 | Van Rysel D100 | Garmin Edge (any) | any | ❔ Untested, should work |
 | Other Bluetooth FTMS trainer | any | any | ❔ Untested, should work |
 

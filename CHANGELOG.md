@@ -5,10 +5,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-30
+
 ### Added
 - Cycling Power and SC Control Points (`0x2A66`, `0x2A55`) with *Set Cumulative Value*, so
-  a watch paired with the bridge only as a *Power* sensor can take speed and distance from it.
-  **Re-pair the sensor after updating.**
+  a watch paired with the bridge only as a *Power* sensor can take speed and distance from it
+  (#16). **Re-pair the sensor after updating.**
+- Compatibility table entry for Schwinn 800IC + Garmin fenix 7X (#15).
 
 ## [0.2.0] - 2026-12-15
 
