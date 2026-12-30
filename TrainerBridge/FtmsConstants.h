@@ -24,6 +24,7 @@ static const NimBLEUUID UUID_FTMS_STATUS("2ADA");
 // Cycling Power Service (CPS) Characteristics
 static const NimBLEUUID UUID_CYCLING_POWER_MEASUREMENT("2A63");
 static const NimBLEUUID UUID_CYCLING_POWER_FEATURE("2A65");
+static const NimBLEUUID UUID_CYCLING_POWER_CONTROL_POINT("2A66");
 static const NimBLEUUID UUID_SENSOR_LOCATION("2A5D");
 
 // Cycling Speed and Cadence (CSC) Characteristics
@@ -100,6 +101,18 @@ static constexpr uint16_t CPS_MEASUREMENT_FLAG_WHEEL_REV_DATA = 0x0010;
 static constexpr uint16_t CPS_MEASUREMENT_FLAG_CRANK_REV_DATA = 0x0020;
 static constexpr uint32_t CPS_FEATURE_WHEEL_REV_DATA = 0x00000004;
 static constexpr uint32_t CPS_FEATURE_CRANK_REV_DATA = 0x00000008;
+
+// =====================================================
+// WHEEL CONTROL POINTS (CPS 0x2A66, CSC 0x2A55): same requests and results
+// =====================================================
+
+static constexpr uint8_t WHEEL_CP_OP_SET_CUMULATIVE_VALUE  = 0x01;
+static constexpr uint8_t CPS_CP_OP_RESPONSE_CODE           = 0x20;
+static constexpr uint8_t CSC_CP_OP_RESPONSE_CODE           = 0x10;
+
+static constexpr uint8_t WHEEL_CP_RES_SUCCESS              = 0x01;
+static constexpr uint8_t WHEEL_CP_RES_OP_CODE_NOT_SUPPORTED= 0x02;
+static constexpr uint8_t WHEEL_CP_RES_INVALID_PARAMETER    = 0x03;
 
 // =====================================================
 // CYCLING SPEED & CADENCE (CSC 0x1816) FLAGS

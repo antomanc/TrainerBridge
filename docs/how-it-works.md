@@ -62,9 +62,14 @@ Serial, are the only writers besides the automatic trainer choice. `name`, `virt
      (1/1024 s), plus estimated crank revolutions and crank event time from the trainer's
      reported cadence.
    - `0x2A5C` CSC Feature and `0x2A5D` Sensor Location.
+   - `0x2A55` SC Control Point: same as the Cycling Power Control Point below. Both services
+     share one wheel count.
 3. **Cycling Power Service (CPS `0x1818`)**
    - `0x2A63` Cycling Power Measurement: instantaneous power in watts, wheel data and crank
      revolution data derived from trainer cadence when available.
+   - `0x2A66` Cycling Power Control Point, present with virtual speed on: *Set Cumulative
+     Value* for the wheel revolutions. Answered by the bridge, only to the sender; other
+     requests get *Op Code Not Supported*.
 
 ## Control Point
 

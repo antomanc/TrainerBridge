@@ -5,6 +5,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Cycling Power and SC Control Points (`0x2A66`, `0x2A55`) with *Set Cumulative Value*, so
+  a watch paired with the bridge only as a *Power* sensor can take speed and distance from it.
+  **Re-pair the sensor after updating.**
+
 ## [0.2.0] - 2026-12-15
 
 ### Added
