@@ -97,6 +97,16 @@ static void bootStartsAnEightSecondScan() {
   CHECK(scanning && scanner()->starts==1 && scanner()->duration==8000 && scanner()->clears==1);
 }
 
+static void bootConfiguresBoardPins() {
+#if BOARD_HAS_RGB_STATUS_LED
+  CHECK(BOOT_BUTTON_PIN==39 && testPinMode[39]==INPUT); // no internal pull-up on GPIO 39
+  CHECK(!ENABLE_STATUS_LED && testRgb.pin==27);
+#else
+  CHECK(BOOT_BUTTON_PIN==0 && testPinMode[0]==INPUT_PULLUP);
+  CHECK(ENABLE_STATUS_LED && testPinMode[STATUS_LED_PIN]==OUTPUT && testRgb.writes==0);
+#endif
+}
+
 static void bootUsesUniqueNameAndBridgeMarker() {
   CHECK(std::string(deviceName)=="TrainerBridge-A1B2"); // last two bytes of the BT MAC
   CHECK(NimBLEDevice::advertising.manufacturerData==std::string("\xff\xffTB",4));
@@ -756,6 +766,24 @@ static void wheelControlPointsSetWheelRevolutions() {
   wheelRevOffset=0; clearDeliveries();
 }
 
+#if BOARD_HAS_RGB_STATUS_LED
+static bool rgbIs(RgbColor c) { return testRgb.r==c.r && testRgb.g==c.g && testRgb.b==c.b; }
+
+static void rgbLedShowsConnectionState() {
+  using Led=RgbStatusLed;
+  CHECK(Led::pick(false,false,false,0,0)==Led::BLUE_DIM && Led::pick(false,false,false,0,Led::BLINK_MS)==Led::OFF);
+  CHECK(Led::pick(false,false,true,0,Led::BLINK_MS)==Led::BLUE);
+  CHECK(Led::pick(true,true,false,1,0)==Led::MAGENTA);
+  // Through the real loop(), with the trainer connected.
+  CHECK(realConnected);
+  const int clients=proxyServer->connectedCount;
+  proxyServer->connectedCount=0; loop(); CHECK(rgbIs(Led::YELLOW));
+  proxyServer->connectedCount=1; loop(); CHECK(rgbIs(Led::GREEN));
+  const auto writes=testRgb.writes; loop(); CHECK(testRgb.writes==writes); // only on change
+  proxyServer->connectedCount=clients; loop();
+}
+#endif
+
 static void bootButtonForgetsTrainerAndPicksAgain() {
   const auto disconnects=realClient->disconnectCalls;
   bootButtonLevel=LOW;
@@ -766,8 +794,14 @@ static void bootButtonForgetsTrainerAndPicksAgain() {
   CHECK(settings.get().trainerMac[0]==0 && targetMac[0]==0);
   CHECK(!Preferences::store["trainerbridge"].count("trainer_mac"));
   loop(); CHECK(statusLed.getState()==LedState::CONFIRM || !ENABLE_STATUS_LED); // fast blink
+#if BOARD_HAS_RGB_STATUS_LED
+  CHECK(rgbIs(RgbStatusLed::MAGENTA));
+#endif
   CHECK(!realConnected && doScan); // The link was dropped to search again.
   testNow+=5000; loop(); CHECK(scanning); // Still held: fires only once.
+#if BOARD_HAS_RGB_STATUS_LED
+  CHECK(!rgbIs(RgbStatusLed::MAGENTA));
+#endif
   bootButtonLevel=HIGH; loop();
 
   NimBLEAdvertisedDevice other; other.name="Other trainer"; other.rssi=-70;
@@ -868,6 +902,7 @@ int main() {
 #define T(fn) {#fn,fn}
     T(moduleSelfChecks),
     T(bootStartsAnEightSecondScan),
+    T(bootConfiguresBoardPins),
     T(bootUsesUniqueNameAndBridgeMarker),
     T(ignoresOtherDevicesAndRetriesAfterThreeSeconds),
     T(picksClosestTrainerAndRemembersIt),
@@ -908,6 +943,9 @@ int main() {
     T(retriesScanWhenScanStartFails),
     T(rememberedTrainerIgnoresCloserOnes),
     T(wheelControlPointsSetWheelRevolutions),
+#if BOARD_HAS_RGB_STATUS_LED
+    T(rgbLedShowsConnectionState),
+#endif
     T(bootButtonForgetsTrainerAndPicksAgain),
     T(serialSetSavesValidatesAndApplies),
     T(settingsSurviveRebootAndResetErasesThem),

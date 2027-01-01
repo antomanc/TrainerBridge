@@ -44,6 +44,9 @@
 #include "TrainerMatcher.h"
 #include "VirtualSpeedModel.h"
 #include "StatusLed.h"
+#if BOARD_HAS_RGB_STATUS_LED
+#include "RgbStatusLed.h"
+#endif
 #include "Settings.h"
 #include "LongPress.h"
 #include <esp_mac.h>
@@ -90,6 +93,9 @@ static PowerFilter powerFilter(
 static CommandQueue commandQueue;
 static VirtualSpeedModel virtualSpeedModel;
 static StatusLed statusLed;
+#if BOARD_HAS_RGB_STATUS_LED
+static RgbStatusLed rgbStatusLed;
+#endif
 static SettingsStore settings;
 static LongPress bootButton(BOOT_BUTTON_HOLD_MS);
 
@@ -2047,6 +2053,9 @@ static void forgetTrainer(const char *why)
   settings.forgetTrainer();
   syncTargetFromSettings();
   statusLed.confirm(1500);
+#if BOARD_HAS_RGB_STATUS_LED
+  rgbStatusLed.confirm(1500);
+#endif
   EVT("[TRAINER] %s: trainer forgotten, searching for the closest one", why);
   forceTrainerReconnect("Trainer forgotten");
 }
@@ -2142,6 +2151,9 @@ static void printStatus()
   Serial.println(proxyAdvertisingStartedOnce ? "true" : "false");
 
   Serial.print("statusLed: ");
+#if BOARD_HAS_RGB_STATUS_LED
+  Serial.printf("RGB, GPIO %d\n", RGB_STATUS_LED_PIN);
+#else
   if (!ENABLE_STATUS_LED)
   {
     Serial.println("disabled");
@@ -2155,6 +2167,7 @@ static void printStatus()
                  (statusLed.getState() == LedState::BLINK_SCANNING ? "BLINK_SCANNING" : "OFF"));
     Serial.println("]");
   }
+#endif
 
   Serial.println("==============================");
   Serial.println();
@@ -2368,6 +2381,9 @@ void setup()
     ENABLE_STATUS_LED,
     STATUS_LED_BLINK_WHILE_SCANNING
   );
+#if BOARD_HAS_RGB_STATUS_LED
+  rgbStatusLed.begin(RGB_STATUS_LED_PIN);
+#endif
 
   Serial.println();
   Serial.println("TrainerBridge boot");
@@ -2390,7 +2406,7 @@ void setup()
 
   if (ENABLE_BOOT_BUTTON && BOOT_BUTTON_PIN >= 0)
   {
-    pinMode(BOOT_BUTTON_PIN, INPUT_PULLUP);
+    pinMode(BOOT_BUTTON_PIN, BOOT_BUTTON_MODE);
   }
 
   NimBLEDevice::init(deviceName);
@@ -2412,6 +2428,9 @@ void setup()
 void loop()
 {
   statusLed.update(realConnected, scanning || doScan || doConnectReal);
+#if BOARD_HAS_RGB_STATUS_LED
+  rgbStatusLed.update(realConnected, doConnectReal, proxyServer ? proxyServer->getConnectedCount() : 0);
+#endif
 
   handleSerialNonBlocking();
 
