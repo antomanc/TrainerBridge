@@ -17,6 +17,7 @@ static constexpr char KEY_WHEEL[] = "wheel_mm";
 static constexpr char KEY_VIRTUAL_SPEED[] = "virtual_speed";
 static constexpr char KEY_SPEED_SOURCE[] = "speed_source";
 static constexpr char KEY_SPEED_SENSOR[] = "speed_sensor";
+static constexpr char KEY_SLEEP[] = "sleep_min";
 static constexpr char KEY_TRAINER_PINNED[] = "trainer_pinned"; // internal, not settable
 
 static void copyString(char *dst, size_t size, const char *src)
@@ -60,6 +61,7 @@ BridgeSettings SettingsStore::defaults()
   s.virtualSpeed = ENABLE_VIRTUAL_SPEED;
   s.trainerSpeed = USE_TRAINER_SPEED;
   s.speedSensor = ENABLE_CSC_SERVICE;
+  s.sleepMin = DEFAULT_SLEEP_MIN;
   return s;
 }
 
@@ -145,6 +147,7 @@ void SettingsStore::load()
   if (prefs.isKey(KEY_VIRTUAL_SPEED)) _s.virtualSpeed = prefs.getBool(KEY_VIRTUAL_SPEED, _s.virtualSpeed);
   if (prefs.isKey(KEY_SPEED_SOURCE)) _s.trainerSpeed = prefs.getBool(KEY_SPEED_SOURCE, _s.trainerSpeed);
   if (prefs.isKey(KEY_SPEED_SENSOR)) _s.speedSensor = prefs.getBool(KEY_SPEED_SENSOR, _s.speedSensor);
+  if (prefs.isKey(KEY_SLEEP)) _s.sleepMin = prefs.getUShort(KEY_SLEEP, _s.sleepMin);
   prefs.end();
 }
 
@@ -219,6 +222,14 @@ SetResult SettingsStore::set(const char *key, const char *value)
     else if (!parseBool(value, next.speedSensor)) return SetResult::INVALID_VALUE;
     needsReboot = true;
   }
+  else if (!strcmp(key, KEY_SLEEP))
+  {
+    float minutes = 0;
+    if (clear) next.sleepMin = def.sleepMin;
+    else if (parseFloatInRange(value, 0.0f, SLEEP_MIN_MAX, minutes) && minutes == (uint16_t)minutes)
+      next.sleepMin = (uint16_t)minutes;
+    else return SetResult::INVALID_VALUE;
+  }
   else
   {
     return SetResult::UNKNOWN_KEY;
@@ -242,6 +253,7 @@ SetResult SettingsStore::set(const char *key, const char *value)
     else if (!strcmp(key, KEY_VIRTUAL_SPEED)) prefs.putBool(key, next.virtualSpeed);
     else if (!strcmp(key, KEY_SPEED_SOURCE)) prefs.putBool(key, next.trainerSpeed);
     else if (!strcmp(key, KEY_SPEED_SENSOR)) prefs.putBool(key, next.speedSensor);
+    else if (!strcmp(key, KEY_SLEEP)) prefs.putUShort(key, next.sleepMin);
     prefs.end();
   }
 

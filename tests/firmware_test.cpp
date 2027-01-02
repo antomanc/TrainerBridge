@@ -784,6 +784,127 @@ static void rgbLedShowsConnectionState() {
 }
 #endif
 
+// ---------- sleep ----------
+
+// 0.5 rpm units and watts, as a trainer sends them at ~4 Hz (here: once a second).
+static void trainerSends(uint8_t cadence05,uint8_t watts) {
+  uint8_t d[]={0x44,0, 0,0, cadence05,0, watts,0};
+  realIndoorBikeDataCallback(nullptr,d,sizeof(d),true);
+}
+// The trainer keeps streaming, but nobody pedals.
+static void idleFor(unsigned long ms) {
+  for(const auto end=testNow+ms; testNow<end; testNow+=1000) { if(realConnected) trainerSends(0,0); loop(); }
+}
+static void waitForSleepScan(uint32_t duration=SLEEP_SCAN_MS) {
+  CHECK(doScan && !scanning);
+  const auto starts=scanner()->starts;
+  testNow=lastScanAt-2; loop(); CHECK(scanner()->starts==starts);
+  testNow=lastScanAt; loop(); CHECK(scanner()->starts==starts+1 && scanner()->duration==duration);
+}
+static bool advertisingStarted() { return NimBLEDevice::advertising.active; }
+
+static void sleepIsOffByDefault() {
+  CHECK(settings.get().sleepMin==0 && !settings.isSaved("sleep_min"));
+  trainerSends(120,80); loop();
+  idleFor(SLEEP_MIN_MAX*60000UL+60000);
+  CHECK(!asleep && realConnected);
+}
+
+static void sleepSettingIsValidatedAndRestartsTheIdleTime() {
+  for(auto* bad:{"set sleep_min -1","set sleep_min 241","set sleep_min 2.5","set sleep_min on"}) executeSerialCommand(bad);
+  CHECK(settings.get().sleepMin==0 && !settings.isSaved("sleep_min"));
+  executeSerialCommand("set sleep_min 10"); // Hours after the last pedalling: must not sleep at once.
+  CHECK(settings.get().sleepMin==10 && settings.isSaved("sleep_min"));
+  SettingsStore afterReboot; afterReboot.load(); CHECK(afterReboot.get().sleepMin==10);
+  loop(); CHECK(!asleep);
+}
+
+static void sleepsOnlyAfterTheWholeIdleTime() {
+  proxyServer->connectedCount=2;
+  trainerSends(120,80); loop();
+  idleFor(595000); CHECK(!asleep && realConnected);
+  trainerSends(0,80); loop();   // Power alone counts as pedalling...
+  idleFor(595000); CHECK(!asleep);
+  trainerSends(120,0); loop();  // ...and so does cadence alone.
+  idleFor(595000); CHECK(!asleep && proxyServer->connectedCount==2);
+  writeCp({FTMS_CP_OP_SET_TARGET_POWER,200,0}); processQueuedCommands(); reply(FTMS_CP_OP_SET_TARGET_POWER);
+  CHECK(hasLastControl);
+  idleFor(6000);
+  CHECK(asleep && !realConnected && proxyServer->connectedCount==0 && !advertisingStarted());
+  CHECK(!hasLastControl); // The next ride starts without this target.
+  loop(); CHECK(statusLed.getState()==LedState::OFF);
+#if BOARD_HAS_RGB_STATUS_LED
+  // Asleep: a short flash every few seconds, dark in between.
+  using Led=RgbStatusLed;
+  CHECK(Led::pickAsleep(false,false,0)==Led::BLUE_DIM && Led::pickAsleep(false,false,Led::SLEEP_FLASH_MS)==Led::OFF);
+  CHECK(Led::pickAsleep(false,false,Led::SLEEP_PERIOD_MS)==Led::BLUE_DIM && Led::pickAsleep(false,true,0)==Led::OFF);
+  CHECK(rgbIs(Led::pickAsleep(false,false,testNow-1)));
+#endif
+}
+
+static void sleepProbesNeverAdvertise() {
+  const auto restarts=restartCalls;
+  waitForSleepScan(); completeScan(); // Trainer off: pause, then scan again.
+  CHECK(asleep && lastScanAt==testNow+SLEEP_SCAN_GAP_MS);
+
+  for(int probe=0;probe<3;++probe) { // Trainer on, nobody pedalling.
+    waitForSleepScan(); advertise(trainer); loop();
+    CHECK(realConnected && proxyReady && asleep);
+    for(const auto end=testNow+SLEEP_PROBE_MS-500; testNow<end; testNow+=250) {
+      trainerSends(0,0); loop();
+      CHECK(realConnected && !advertisingStarted());
+      CHECK(statusLed.getState()==LedState::OFF);
+    }
+    executeSerialCommand("adv"); CHECK(!advertisingStarted()); // not even by hand
+    testNow+=500; loop();
+    CHECK(asleep && !realConnected && !advertisingStarted());
+    CHECK(lastScanAt>testNow+SLEEP_PROBE_GAP_MS-10);
+  }
+
+  // A client that slipped in is disconnected.
+  proxyServer->connectedCount=1; testNow+=1000; loop(); CHECK(proxyServer->connectedCount==0);
+
+  // A failed connection keeps the slow pace too.
+  waitForSleepScan(); realClient->connectOk=false; advertise(trainer); loop();
+  CHECK(!realConnected && asleep && lastScanAt>testNow+SLEEP_PROBE_GAP_MS-10);
+  CHECK(restartCalls==restarts);
+}
+
+static void pedallingWakesTheBridge() {
+  waitForSleepScan(); advertise(trainer); loop();
+  CHECK(realConnected && asleep && !advertisingStarted());
+  trainerSends(120,80); testNow+=500; loop();
+  CHECK(!asleep && realConnected && advertisingStarted());
+  settleControlOnConnect(); // Only Request Control: no old target.
+  testNow+=SLEEP_PROBE_MS; trainerSends(0,0); loop(); CHECK(realConnected); // No longer a probe.
+}
+
+static void buttonAndSettingsWakeTheBridge() {
+  idleFor(601000); CHECK(asleep);
+  bootButtonLevel=LOW; loop(); bootButtonLevel=HIGH; loop(); CHECK(asleep); // contact noise
+  bootButtonLevel=LOW; loop(); testNow+=SLEEP_WAKE_PRESS_MS; loop(); bootButtonLevel=HIGH;
+  CHECK(!asleep && scanning && scanner()->duration==8000);
+  CHECK(settings.get().trainerMac[0]!=0); // A short press does not forget the trainer.
+
+  completeScan(); testNow+=600000; loop(); CHECK(asleep); // Trainer never found: sleeps as well.
+  executeSerialCommand("set sleep_min 0"); CHECK(!asleep);
+  loop(); CHECK(scanning);
+  advertise(trainer); loop(); CHECK(realConnected);
+  settleControlOnConnect();
+  executeSerialCommand("set sleep_min"); CHECK(!settings.isSaved("sleep_min"));
+  proxyServer->connectedCount=1; subscribeBothClients(); clearDeliveries();
+}
+
+static void asleepWithoutKnownTrainerScansInFull() {
+  const std::string mac=targetMac;
+  disconnectTrainer(); targetMac[0]=0; asleep=true;
+  lastScanAt=testNow+10;
+  waitForSleepScan(8000); // The closest trainer can only be chosen after a full scan.
+  asleep=false; std::strcpy(targetMac,mac.c_str());
+  advertise(trainer); loop(); CHECK(realConnected);
+  settleControlOnConnect();
+}
+
 static void bootButtonForgetsTrainerAndPicksAgain() {
   const auto disconnects=realClient->disconnectCalls;
   bootButtonLevel=LOW;
@@ -946,6 +1067,13 @@ int main() {
 #if BOARD_HAS_RGB_STATUS_LED
     T(rgbLedShowsConnectionState),
 #endif
+    T(sleepIsOffByDefault),
+    T(sleepSettingIsValidatedAndRestartsTheIdleTime),
+    T(sleepsOnlyAfterTheWholeIdleTime),
+    T(sleepProbesNeverAdvertise),
+    T(pedallingWakesTheBridge),
+    T(buttonAndSettingsWakeTheBridge),
+    T(asleepWithoutKnownTrainerScansInFull),
     T(bootButtonForgetsTrainerAndPicksAgain),
     T(serialSetSavesValidatesAndApplies),
     T(settingsSurviveRebootAndResetErasesThem),

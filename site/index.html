@@ -358,6 +358,11 @@ code { font-size: 0.92em; background: var(--accent-soft); padding: 1px 5px; bord
         <div class="field">
           <label class="check"><input type="checkbox" id="cfg-csc"> Speed sensor for Garmin</label>
         </div>
+        <div class="field" id="cfg-sleep-field">
+          <label for="cfg-sleep">Sleep after (minutes)</label>
+          <input type="number" id="cfg-sleep" min="0" max="240" step="1">
+          <span class="hint">Without pedalling for this long, the bridge disconnects everything and waits. Pedal to wake it. 0 = never.</span>
+        </div>
         <div class="row">
           <button class="btn primary" type="submit">Save</button>
           <button class="btn small" type="button" id="cfg-forget">Forget trainer now</button>
@@ -539,6 +544,8 @@ fetch("firmware/manifest.json", { cache: "no-store" })
     const sm = cfg.virtual_speed === "on" ? (cfg.speed_source === "trainer" ? "trainer" : "virtual") : "off";
     document.querySelector(`input[name=speed-mode][value=${sm}]`).checked = true;
     $("cfg-csc").checked = cfg.speed_sensor === "on";
+    $("cfg-sleep").value = cfg.sleep_min ?? "";
+    $("cfg-sleep-field").hidden = !("sleep_min" in cfg); // older firmware
     showMode();
     showSpeedMode();
   }
@@ -589,7 +596,7 @@ fetch("firmware/manifest.json", { cache: "no-store" })
       if (m !== current.trainer_mac || current.trainer_name) cmds.push("set trainer_name", `set trainer_mac ${m}`);
     }
     if ($("cfg-name").value.trim() !== (current.name || "")) cmds.push(`set name ${$("cfg-name").value.trim()}`);
-    num("cfg-mass", "mass_kg", 1); num("cfg-wheel", "wheel_mm", 0); num("cfg-scale", "power_scale", 2);
+    num("cfg-mass", "mass_kg", 1); num("cfg-wheel", "wheel_mm", 0); num("cfg-scale", "power_scale", 2); num("cfg-sleep", "sleep_min", 0);
     const sm = document.querySelector("input[name=speed-mode]:checked").value;
     const vs = sm === "off" ? "off" : "on", cs = $("cfg-csc").checked ? "on" : "off";
     if (vs !== current.virtual_speed) cmds.push(`set virtual_speed ${vs}`);

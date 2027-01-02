@@ -146,6 +146,29 @@ static constexpr unsigned long TRAINER_RECONNECT_STUCK_MS = 10000;
 // Delay before scanning again after the trainer disconnects.
 static constexpr unsigned long RECONNECT_SCAN_DELAY_MS = 500;
 
+// =====================================================
+// SLEEP
+// =====================================================
+
+// [runtime: sleep_min] Minutes without pedalling before the bridge goes to sleep; 0 = never.
+// Asleep, it drops the trainer and every client, does not advertise, and only looks for the
+// trainer now and then. Pedalling or a short press of the BOOT button wakes it.
+static constexpr uint16_t DEFAULT_SLEEP_MIN = 0;
+static constexpr uint16_t SLEEP_MIN_MAX = 240;
+
+// While asleep: a short scan, then a long pause.
+static constexpr uint32_t SLEEP_SCAN_MS = 2000;
+static constexpr unsigned long SLEEP_SCAN_GAP_MS = 8000;
+
+// The trainer may keep advertising with nobody on it, so once found it is only probed:
+// connect, watch its data this long, and leave again if nobody is pedalling. Must stay below
+// TRAINER_SILENCE_RECONNECT_MS.
+static constexpr unsigned long SLEEP_PROBE_MS = 4000;
+static constexpr unsigned long SLEEP_PROBE_GAP_MS = 20000;
+
+// BOOT button press that wakes the bridge (longer than contact noise).
+static constexpr unsigned long SLEEP_WAKE_PRESS_MS = 50;
+
 // Sensor Location exposed via Cycling Power Service (0x2A5D)
 // 0x00 = Other, 0x0B = Rear Wheel (avoids pedal calibration prompts on Garmin)
 static constexpr uint8_t CPS_SENSOR_LOCATION = 0x00;
