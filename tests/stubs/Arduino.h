@@ -13,10 +13,14 @@ inline unsigned long millis() { return testNow; }
 inline void delay(unsigned long ms) { testNow += ms; }
 inline unsigned restartCalls = 0;
 inline void esp_restart() { ++restartCalls; }
-constexpr int OUTPUT=1, INPUT_PULLUP=5, HIGH=1, LOW=0, HEX=16;
-inline void pinMode(int, int) {}
+constexpr int INPUT=1, OUTPUT=3, INPUT_PULLUP=5, HIGH=1, LOW=0, HEX=16;
+inline int testPinMode[40] = {};
+inline void pinMode(int pin, int mode) { testPinMode[pin]=mode; }
 inline void digitalWrite(int, int) {}
-inline int bootButtonLevel = HIGH; // GPIO 0, pulled up: HIGH = released
+struct TestRgb { int pin=-1, r=0, g=0, b=0; unsigned writes=0; };
+inline TestRgb testRgb;
+inline void rgbLedWrite(uint8_t pin, uint8_t r, uint8_t g, uint8_t b) { testRgb={pin,r,g,b,testRgb.writes+1}; }
+inline int bootButtonLevel = HIGH; // pulled up: HIGH = released
 inline int digitalRead(int) { return bootButtonLevel; }
 class String {
   std::string s;

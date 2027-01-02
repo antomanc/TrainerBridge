@@ -4,6 +4,19 @@
 #include <Arduino.h>
 
 // =====================================================
+// BOARD
+// =====================================================
+
+// M5Stack ATOM / ATOM Lite: selected by its Arduino board, `make ... FQBN=esp32:esp32:m5stack_atom`.
+// RGB status LED on GPIO 27, button on GPIO 39. Every other board uses the defaults below.
+#if defined(ARDUINO_M5STACK_ATOM)
+#define BOARD_HAS_RGB_STATUS_LED 1
+static constexpr int8_t RGB_STATUS_LED_PIN = 27;
+#else
+#define BOARD_HAS_RGB_STATUS_LED 0
+#endif
+
+// =====================================================
 // USER SETTINGS
 // =====================================================
 
@@ -31,21 +44,26 @@ static constexpr char TARGET_NAME_CONTAINS[] = "";
 static constexpr char TARGET_MAC[] = "";
 
 // BOOT button: held this long, the bridge forgets its trainer and searches again.
-// GPIO 0 on ESP32 / ESP32-S3 DevKits, GPIO 9 on ESP32-C3. Pressed = LOW.
+// GPIO 0 on ESP32 / ESP32-S3 DevKits, GPIO 9 on ESP32-C3, GPIO 39 on ATOM Lite. Pressed = LOW.
 static constexpr bool ENABLE_BOOT_BUTTON = true;
 #if defined(CONFIG_IDF_TARGET_ESP32C3)
 static constexpr int8_t BOOT_BUTTON_PIN = 9;
+#elif defined(ARDUINO_M5STACK_ATOM)
+static constexpr int8_t BOOT_BUTTON_PIN = 39;
 #else
 static constexpr int8_t BOOT_BUTTON_PIN = 0;
 #endif
+// GPIO 34-39 of the classic ESP32 have no internal pull-up; the ATOM Lite has one on the board.
+static constexpr uint8_t BOOT_BUTTON_MODE = BOOT_BUTTON_PIN >= 34 && BOOT_BUTTON_PIN <= 39 ? INPUT : INPUT_PULLUP;
 static constexpr unsigned long BOOT_BUTTON_HOLD_MS = 3000;
 
 // =====================================================
 // HARDWARE / STATUS LED
 // =====================================================
 
-// Enable onboard/external LED for visual status indication
-static constexpr bool ENABLE_STATUS_LED = true;
+// Enable onboard/external LED for visual status indication. This is a plain on/off LED:
+// boards with an RGB status LED use that one instead.
+static constexpr bool ENABLE_STATUS_LED = !BOARD_HAS_RGB_STATUS_LED;
 
 // GPIO pin for the status LED.
 // On most ESP32 DevKit V1 boards, the built-in blue LED is on GPIO 2.

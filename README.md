@@ -76,6 +76,10 @@ make upload PORT=/dev/ttyUSB0      # build with all warnings and flash
 make monitor                       # optional: serial console at 115200 baud
 ```
 
+**M5Stack ATOM Lite** (community-tested): add `FQBN=esp32:esp32:m5stack_atom` to `make upload`,
+or pick the board *M5Atom* in the Arduino IDE. Its RGB LED then
+[shows the state by colour](docs/how-it-works.md#status-led) and its button works as BOOT.
+
 ## Use it
 
 Turn on the trainer near the bridge. The LED blinks while the bridge looks for it and stays on

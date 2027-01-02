@@ -17,6 +17,8 @@ ESP32 core and NimBLE-Arduino, which is the API compatibility check.
 `tests/firmware_test.cpp` runs named tests in order, as one session. Covered:
 
 - Module self-checks (trainer matcher, LED, speed model).
+- Board pins. The whole suite runs twice, as the standard board and as the ATOM Lite, where the
+  RGB LED colours are checked too.
 - Scanning: ignoring other devices and other TrainerBridges, 8 s scans, the 3 s retry.
 - Plug and play: the closest FTMS trainer wins and is remembered; a remembered trainer
   ignores closer ones; the BOOT button (3 s hold, fires once) forgets it and picks again.

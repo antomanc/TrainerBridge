@@ -36,7 +36,7 @@ Other TrainerBridges also advertise FTMS. Each bridge adds manufacturer data `0x
 its advertising and ignores devices that carry it (or whose name starts with
 `TrainerBridge`), so two bridges never pick each other.
 
-Holding the BOOT button (GPIO 0, GPIO 9 on C3) for 3 s, or the serial command `forget`,
+Holding the BOOT button (GPIO 0, GPIO 9 on C3, GPIO 39 on ATOM Lite) for 3 s, or the serial command `forget`,
 removes the saved MAC and name filter, drops the trainer link and goes back to 3. The LED
 blinks fast for 1.5 s to confirm.
 
@@ -146,6 +146,17 @@ All constants are in [`Config.h`](../TrainerBridge/Config.h).
 
 Set `STATUS_LED_BLINK_WHILE_SCANNING = false` to keep it off until connected.
 
+The ATOM Lite build (`FQBN=esp32:esp32:m5stack_atom`) uses the board's RGB LED instead:
+
+| RGB LED | Meaning |
+|---|---|
+| White | Starting up |
+| Blinking blue | Searching for the trainer |
+| Solid blue | Trainer found, connecting |
+| Yellow | Trainer connected, no app or Garmin yet |
+| Green | Trainer and at least one app or Garmin connected |
+| Magenta | Button held: trainer forgotten |
+
 ## Source layout
 
 ```text
@@ -159,7 +170,8 @@ TrainerBridge/
 ├── Settings.h/.cpp            Runtime settings in NVS, validated, Config.h defaults
 ├── LongPress.h                BOOT button hold detection
 ├── VirtualSpeedModel.h/.cpp   Speed/distance model and CSC wheel event timing
-└── StatusLed.h/.cpp           Non-blocking status LED
+├── StatusLed.h/.cpp           Non-blocking status LED
+└── RgbStatusLed.h             Status by colour on boards with an RGB LED (ATOM Lite)
 tests/
 ├── run.sh                     Builds and runs the host tests (SANITIZE=1 for ASan/UBSan)
 ├── firmware_test.cpp          Named scenario tests against the real sketch
