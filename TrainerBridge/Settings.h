@@ -16,6 +16,7 @@ struct BridgeSettings {
   bool virtualSpeed;
   bool trainerSpeed;     // false = virtual model from power (default), true = trainer speed/distance with virtual fallback
   bool speedSensor;      // CSC service for Garmin
+  uint16_t sleepMin;     // minutes without pedalling before sleeping; 0 = never
 };
 
 enum class SetResult : uint8_t {

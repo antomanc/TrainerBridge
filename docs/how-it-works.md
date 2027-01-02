@@ -104,6 +104,21 @@ Bluetooth callback (a blocking write there can deadlock the NimBLE host task).
 - Responses with no recipient (serial console commands, or an app that left) are never
   broadcast to other clients.
 
+## Sleep
+
+Off by default. With `sleep_min` set, after that many minutes without pedalling (no power and no
+cadence) the bridge drops the trainer, the app and the Garmin, stops advertising and turns the
+LED off (the ATOM Lite's RGB LED gives a short flash every 6 s). It is a low-activity mode, not
+ESP32 deep sleep: the serial console keeps working.
+
+Asleep, it scans for 2 s every 10 s. A trainer can keep advertising with nobody on it, so when
+it finds yours it only probes: it connects, watches the data for 4 s and leaves again if nobody
+is pedalling, then pauses for 20 s. It never advertises during a probe.
+
+Pedalling wakes it, usually within half a minute, and so does a short press of BOOT or changing
+a setting. Apps and the Garmin can find the bridge again only after that, and the ERG target of
+the previous ride is not restored.
+
 ## Speed and distance
 
 By default (`speed_source=virtual`), the bridge estimates flat-road speed and distance from your
@@ -142,7 +157,7 @@ All constants are in [`Config.h`](../TrainerBridge/Config.h).
 |---|---|
 | Blinking (1 Hz) | Searching for or connecting to the trainer |
 | Solid | Trainer connected, ready for apps and Garmin |
-| Off | No power, or the LED is disabled in `Config.h` |
+| Off | No power, asleep (`sleep_min`), or the LED is disabled in `Config.h` |
 
 Set `STATUS_LED_BLINK_WHILE_SCANNING = false` to keep it off until connected.
 
@@ -152,6 +167,7 @@ The ATOM Lite build (`FQBN=esp32:esp32:m5stack_atom`) uses the board's RGB LED i
 |---|---|
 | White | Starting up |
 | Blinking blue | Searching for the trainer |
+| Short blue flash every 6 s | Asleep (`sleep_min`) |
 | Solid blue | Trainer found, connecting |
 | Yellow | Trainer connected, no app or Garmin yet |
 | Green | Trainer and at least one app or Garmin connected |

@@ -37,6 +37,8 @@ ESP32 core and NimBLE-Arduino, which is the API compatibility check.
   trainer write returns; empty and oversized writes; failures not broadcast to other clients.
 - Wheel control points (CPS and CSC): Set Cumulative Value moves the shared wheel
   count; invalid and unsupported requests; answers go only to the sender.
+- Sleep: off by default, setting validation, the whole idle time, no advertising during probes,
+  waking by pedalling, button or a setting, and no old target after waking.
 - 20 trainer disconnect/reconnect cycles without re-initialising NimBLE: queued and in-flight
   commands fail to their senders, 0 W is sent, and the client is reused.
 - Failed connection and failed subscription return to scanning.
@@ -69,6 +71,9 @@ NimBLE upgrade. It needs an ESP32, a trainer, a Garmin and an app.
    reconnect. With a trainer that omits cadence, check that a separate cadence sensor still works.
    Switch `speed_source` between `virtual` and `trainer` from the web page and verify speed,
    distance and reconnect continuity on the watch.
+7. **Sleep**: `set sleep_min 1`, stop pedalling. After a minute the app and Garmin are
+   disconnected and the bridge is not visible to them, also while `status` shows a probe
+   (`asleep: true`, `realConnected: true`). Pedal: it wakes and the Garmin reconnects.
 
 ## History
 

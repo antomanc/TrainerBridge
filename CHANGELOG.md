@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 ### Added
 - M5Stack ATOM Lite build (`FQBN=esp32:esp32:m5stack_atom`): status by colour on its RGB LED and
   the button on GPIO 39. Other boards are unchanged. Community-tested.
+- Optional sleep (`sleep_min`, off by default, also on the web page): after that many minutes
+  without pedalling the bridge disconnects everything and stops advertising. Pedalling or a short
+  press of BOOT wakes it.
 
 ## [0.2.1] - 2026-12-30
 

@@ -19,6 +19,8 @@ public:
   static constexpr RgbColor GREEN     = {0, 18, 0};   // trainer and at least one client
   static constexpr RgbColor MAGENTA   = {19, 0, 19};  // button action accepted
   static constexpr unsigned long BLINK_MS = 500;
+  static constexpr unsigned long SLEEP_PERIOD_MS = 6000;
+  static constexpr unsigned long SLEEP_FLASH_MS = 100;
 
   void begin(int8_t pin)
   {
@@ -27,11 +29,12 @@ public:
   }
 
   // Non-blocking update called from loop()
-  void update(bool realConnected, bool connecting, int clients)
+  void update(bool realConnected, bool connecting, int clients, bool asleep)
   {
     const unsigned long now = millis();
     if (_confirming && (long)(now - _confirmUntilMs) >= 0) _confirming = false;
-    show(pick(_confirming, realConnected, connecting, clients, now));
+    show(asleep ? pickAsleep(_confirming, connecting, now)
+                : pick(_confirming, realConnected, connecting, clients, now));
   }
 
   // Magenta for durationMs, over any other state (e.g. "trainer forgotten").
@@ -48,6 +51,14 @@ public:
     if (realConnected) return clients > 0 ? GREEN : YELLOW;
     if (connecting) return BLUE;
     return (now / BLINK_MS) % 2 == 0 ? BLUE_DIM : OFF;
+  }
+
+  // Asleep: a short flash, so a dark LED still means "no power". Dark while connecting,
+  // because that blocks loop().
+  static RgbColor pickAsleep(bool confirming, bool connecting, unsigned long now)
+  {
+    if (confirming) return MAGENTA;
+    return !connecting && now % SLEEP_PERIOD_MS < SLEEP_FLASH_MS ? BLUE_DIM : OFF;
   }
 
 private:

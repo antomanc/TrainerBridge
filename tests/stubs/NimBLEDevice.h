@@ -81,6 +81,10 @@ struct NimBLEServer {
   void advertiseOnDisconnect(bool) {}
   void start() {}
   int getConnectedCount() {return connectedCount;}
+  std::vector<uint16_t> getPeerDevices() const {
+    std::vector<uint16_t> peers; for(int i=0;i<connectedCount;++i) peers.push_back(uint16_t(11*(i+1))); return peers;
+  }
+  bool disconnect(uint16_t) {if(connectedCount>0) --connectedCount; return true;}
   NimBLEService* createService(const NimBLEUUID&) {services.emplace_back(new NimBLEService);return services.back().get();}
 };
 struct NimBLEAdvertising {

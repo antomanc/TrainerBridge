@@ -99,6 +99,14 @@ static RgbStatusLed rgbStatusLed;
 static SettingsStore settings;
 static LongPress bootButton(BOOT_BUTTON_HOLD_MS);
 
+// Sleep (setting sleep_min). Changed only by loop(); the BLE callbacks read asleep and set
+// pedalSeen. Asleep and connected to the trainer = probing whether somebody is pedalling.
+static volatile bool asleep = false;
+static volatile bool pedalSeen = false;
+static unsigned long lastActivityAt = 0;
+static unsigned long sleepProbeSince = 0;
+static LongPress wakePress(SLEEP_WAKE_PRESS_MS);
+
 // Fixed at boot from settings (changing them needs a reboot: they shape the GATT services).
 static bool cfgVirtualSpeed = ENABLE_VIRTUAL_SPEED;
 static bool cfgSpeedSensor = ENABLE_CSC_SERVICE;
@@ -321,7 +329,8 @@ static void printBytes(const char *label, const uint8_t *data, size_t len)
 
 static void startProxyAdvertising()
 {
-  if (!proxyReady) return;
+  // Asleep, the trainer link is only a probe: never let clients in.
+  if (!proxyReady || asleep) return;
 
   NimBLEAdvertising *adv = NimBLEDevice::getAdvertising();
 
@@ -765,6 +774,7 @@ static void realIndoorBikeDataCallback(
       )) return;
 
   packetsFromTrainer++;
+  if (rawPower > 0 || (hasCadence && cadence05Rpm > 0)) pedalSeen = true;
 
   const unsigned long now = millis();
   lastTrainerPacketAt = now;
@@ -1292,7 +1302,7 @@ class RealClientCallbacks : public NimBLEClientCallbacks
 
     // Reconnect quickly: riders are mid-workout.
     doScan = true;
-    lastScanAt = millis() + RECONNECT_SCAN_DELAY_MS;
+    lastScanAt = millis() + (asleep ? SLEEP_PROBE_GAP_MS : RECONNECT_SCAN_DELAY_MS);
   }
 
   void onMTUChange(NimBLEClient *client, uint16_t MTU) override
@@ -1584,7 +1594,7 @@ class RealScanCallbacks : public NimBLEScanCallbacks
     if (!realConnected && !doConnectReal)
     {
       doScan = true;
-      lastScanAt = millis() + 3000;
+      lastScanAt = millis() + (asleep ? SLEEP_SCAN_GAP_MS : 3000);
     }
   }
 };
@@ -2048,8 +2058,72 @@ static void rememberTrainer(const char *mac)
   EVT("[TRAINER] Remembered %s (hold BOOT %lus or send 'forget' to change)", mac, BOOT_BUTTON_HOLD_MS / 1000);
 }
 
+// =====================================================
+// SLEEP
+// =====================================================
+
+static void dropProxyClients()
+{
+  for (uint16_t handle : proxyServer->getPeerDevices())
+  {
+    proxyServer->disconnect(handle);
+  }
+}
+
+// Restarts the idle time, and wakes the bridge if it was asleep.
+static void noteActivity(const char *why)
+{
+  lastActivityAt = millis();
+  if (!asleep) return;
+
+  asleep = false;
+  lastScanAt = millis(); // Search again at once.
+  EVT("[SLEEP] Awake: %s", why);
+}
+
+static void enterSleep()
+{
+  EVT("[SLEEP] No pedalling for %u min: going to sleep", (unsigned)settings.get().sleepMin);
+  asleep = true;
+  hasLastControl = false; // The next ride must not start with this one's target.
+  stopProxyAdvertising();
+  dropProxyClients();
+  forceTrainerReconnect("Going to sleep");
+}
+
+static void updateSleep(bool buttonDown)
+{
+  if (pedalSeen)
+  {
+    pedalSeen = false;
+    noteActivity("pedalling");
+  }
+  if (wakePress.update(buttonDown, millis())) noteActivity("button");
+
+  if (!asleep)
+  {
+    const unsigned long idleMs = settings.get().sleepMin * 60000UL;
+    if (idleMs != 0 && millis() - lastActivityAt >= idleMs) enterSleep();
+    return;
+  }
+
+  if (realConnected && millis() - sleepProbeSince >= SLEEP_PROBE_MS)
+  {
+    forceTrainerReconnect("Asleep, nobody pedalling");
+  }
+
+  // A client that connected just as the bridge fell asleep.
+  static unsigned long lastDropAt = 0;
+  if (proxyServer->getConnectedCount() > 0 && millis() - lastDropAt >= 1000)
+  {
+    lastDropAt = millis();
+    dropProxyClients();
+  }
+}
+
 static void forgetTrainer(const char *why)
 {
+  noteActivity("trainer forgotten");
   settings.forgetTrainer();
   syncTargetFromSettings();
   statusLed.confirm(1500);
@@ -2071,6 +2145,9 @@ static void printStatus()
 
   Serial.print("realConnected: ");
   Serial.println(realConnected ? "true" : "false");
+
+  Serial.print("asleep: ");
+  Serial.println(asleep ? "true" : "false");
 
   Serial.print("proxyReady: ");
   Serial.println(proxyReady ? "true" : "false");
@@ -2193,6 +2270,7 @@ static void printConfig()
   Serial.printf("virtual_speed=%s\n", onOff(c.virtualSpeed));
   Serial.printf("speed_source=%s\n", c.trainerSpeed ? "trainer" : "virtual");
   Serial.printf("speed_sensor=%s\n", onOff(c.speedSensor));
+  Serial.printf("sleep_min=%u\n", (unsigned)c.sleepMin);
   Serial.println("CONFIG END");
 }
 
@@ -2203,7 +2281,8 @@ static void printHelp()
   Serial.println("  config                 saved settings");
   Serial.println("  set <key> <value>      save a setting (empty value = factory default)");
   Serial.println("      keys: trainer_mac, trainer_name, name, power_scale, mass_kg,");
-  Serial.println("            wheel_mm, virtual_speed, speed_source, speed_sensor");
+  Serial.println("            wheel_mm, virtual_speed, speed_source, speed_sensor,");
+  Serial.println("            sleep_min");
   Serial.println("  forget                 forget the trainer and pick the closest one again");
   Serial.println("  reset                  erase all saved settings and reboot");
   Serial.println("  reboot                 restart the bridge");
@@ -2259,6 +2338,7 @@ static void executeSerialCommand(const char *rawCmd)
     else
     {
       Serial.printf("OK %s\n", key);
+      noteActivity("setting changed");
       if (result == SetResult::OK_REBOOT)
       {
         Serial.println("REBOOT NEEDED");
@@ -2421,21 +2501,26 @@ void setup()
 
   setupProxyServer();
   setupScanner();
+  lastActivityAt = millis();
 
   Serial.println("Setup completato");
 }
 
 void loop()
 {
-  statusLed.update(realConnected, scanning || doScan || doConnectReal);
+  // Asleep: LED off, also during a probe.
+  statusLed.update(realConnected && !asleep, !asleep && (scanning || doScan || doConnectReal));
 #if BOARD_HAS_RGB_STATUS_LED
-  rgbStatusLed.update(realConnected, doConnectReal, proxyServer ? proxyServer->getConnectedCount() : 0);
+  rgbStatusLed.update(realConnected, doConnectReal, proxyServer ? proxyServer->getConnectedCount() : 0, asleep);
 #endif
 
   handleSerialNonBlocking();
 
-  if (ENABLE_BOOT_BUTTON && BOOT_BUTTON_PIN >= 0 &&
-      bootButton.update(digitalRead(BOOT_BUTTON_PIN) == LOW, millis()))
+  const bool buttonDown =
+    ENABLE_BOOT_BUTTON && BOOT_BUTTON_PIN >= 0 && digitalRead(BOOT_BUTTON_PIN) == LOW;
+  updateSleep(buttonDown);
+
+  if (bootButton.update(buttonDown, millis()))
   {
     forgetTrainer("BOOT button held");
   }
@@ -2451,6 +2536,7 @@ void loop()
     if (connectToRealTrainer())
     {
       Serial.println("Trainer reale connesso. Proxy visibile a Garmin/Zwift/MyWhoosh.");
+      sleepProbeSince = millis();
       if (learnOnConnect)
       {
         learnOnConnect = false;
@@ -2467,7 +2553,7 @@ void loop()
       stopProxyAdvertising();
 
       doScan = true;
-      lastScanAt = millis() + 3000;
+      lastScanAt = millis() + (asleep ? SLEEP_PROBE_GAP_MS : 3000);
     }
   }
 
@@ -2487,7 +2573,10 @@ void loop()
     scanning = true;
     doScan = false;
 
-    if (!scan->start(8000, false, true))
+    // The short scan is enough for a known trainer, which connects as soon as it is seen.
+    // Choosing the closest one needs the full scan.
+    const bool knownTrainer = targetMac[0] != '\0' || targetName[0] != '\0';
+    if (!scan->start(asleep && knownTrainer ? SLEEP_SCAN_MS : 8000, false, true))
     {
       Serial.println("Avvio scan fallito. Riprovo tra 3 secondi.");
       scanning = false;

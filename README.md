@@ -215,6 +215,7 @@ reflashing the same firmware; `reset` erases them.
 | `wheel_mm` | `2096` | Wheel circumference: match the wheel size set on your Garmin (700x25c) |
 | `virtual_speed` | `on` | Physics-based speed and distance |
 | `speed_sensor` | `on` | Speed sensor service for Garmin |
+| `sleep_min` | `0` | Minutes without pedalling before the bridge [sleeps](docs/how-it-works.md#sleep): it disconnects everything and waits for you to pedal. `0` = never (up to 240) |
 
 `name`, `virtual_speed` and `speed_sensor` apply after a reboot; the rest apply at once.
 
