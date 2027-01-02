@@ -5,12 +5,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2027-01-02
+
 ### Added
 - M5Stack ATOM Lite build (`FQBN=esp32:esp32:m5stack_atom`): status by colour on its RGB LED and
-  the button on GPIO 39. Other boards are unchanged. Community-tested.
+  the button on GPIO 39, also published in the release assets and web installer (#19). Other
+  boards are unchanged. Community-tested.
 - Optional sleep (`sleep_min`, off by default, also on the web page): after that many minutes
   without pedalling the bridge disconnects everything and stops advertising. Pedalling or a short
-  press of BOOT wakes it.
+  press of BOOT wakes it (#20).
+- Compatibility table entry for Domyos Training Bike 900 (TB900) + Garmin Edge 1050 (#18) and
+  Power-sensor pairing note for Garmin fenix 7 / epix Pro watches (#15).
 
 ## [0.2.1] - 2026-12-30
 

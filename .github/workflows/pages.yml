@@ -36,7 +36,7 @@ jobs:
           tag="$(gh release list --limit 1 --exclude-drafts --json tagName --jq '.[0].tagName // empty')"
           if [ -n "$tag" ]; then
             mkdir -p _site/firmware
-            gh release download "$tag" --pattern trainerbridge-esp32.bin --dir _site/firmware
+            gh release download "$tag" --pattern 'trainerbridge-*.bin' --dir _site/firmware
             jq -n --arg v "$tag" '{
               name: "TrainerBridge",
               version: $v,
@@ -44,6 +44,15 @@ jobs:
               builds: [{ chipFamily: "ESP32", parts: [{ path: "trainerbridge-esp32.bin", offset: 0 }] }]
             }' > _site/firmware/manifest.json
             cat _site/firmware/manifest.json
+            if [ -f _site/firmware/trainerbridge-m5stack_atom.bin ]; then
+              jq -n --arg v "$tag" '{
+                name: "TrainerBridge (M5Stack ATOM Lite)",
+                version: $v,
+                new_install_prompt_erase: true,
+                builds: [{ chipFamily: "ESP32", parts: [{ path: "trainerbridge-m5stack_atom.bin", offset: 0 }] }]
+              }' > _site/firmware/manifest-m5stack_atom.json
+              cat _site/firmware/manifest-m5stack_atom.json
+            fi
           else
             echo "No release yet: publishing the site without firmware."
           fi
