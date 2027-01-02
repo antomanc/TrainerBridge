@@ -96,6 +96,8 @@ TrainerBridge-XXXX. You get power, speed and distance over one connection, plus 
 trainer reports it. If asked for a wheel size, use **2096 mm**. (Alternatively, add it as a
 *Speed/Cadence* sensor and a *Power* sensor.) When paired as a Smart Trainer, you can also run
 ERG workouts or set a target power directly from the Garmin without opening Zwift or MyWhoosh.
+Some watches (such as the fenix 7 and epix Pro series) only list Bluetooth trainers as a *Power*
+sensor: pairing as *Power* still gives you power, cadence, speed and distance (v0.2.1+).
 
 **Zwift, MyWhoosh**: in the pairing screen, choose TrainerBridge-XXXX for both
 **Controllable** and **Power Source**.
